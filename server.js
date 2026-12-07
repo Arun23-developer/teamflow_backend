@@ -1,62 +1,60 @@
+require('dotenv').config();
 const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const helmet = require('helmet');
+const cookieParser = require('cookie-parser');
+
+const authRoutes = require('./routes/auth.routes');
+const projectRoutes = require('./routes/project.routes');
+
 const app = express();
-const port = 3000;
+const port = process.env.PORT || 5000;
 
+app.use(helmet());
+app.use(
+  cors({
+    origin: process.env.CLIENT_URL || 'http://localhost:3000',
+    credentials: true,
+  })
+);
 app.use(express.json());
+app.use(cookieParser());
 
-
-let notes = [
-    { id: 1, title: 'Learn REST', done: 'false' },
-    { id: 2, title: 'Build an API', done: 'false' },
-];
-let nextId = 3;
-app.get('/', (req, res) => {
-    res.send('{"message": "Notes API is running"}');
-});
-app.get('/notes', (req, res) => {
-    res.json(notes);
+app.get('/api/health', (req, res) => {
+  res.json({ message: 'TeamFlow API is running' });
 });
 
-app.get('/notes/:id', (req, res) => {
-    const note = notes.find((n) => n.id === Number(req.params.id));
-    if (!note) {
-        return res.status(404).json({ error: 'Note not found' });
-    }
-    res.json(note);
-});
-
-app.post('/notes', (req, res) => {
-    const { title } = req.body;
-    if (!title || typeof title !== 'string') {
-        return res.status(400).json({ error: 'Title is required' });
-    }
-        const Note = { id: nextId++, title: title.trim(), done: 'false' };
-        notes.push(Note);
-        res.status(201).json(Note);
-});
-app.put('/notes/:id', (req, res) => {
-    const note = notes.find((n) => n.id === Number(req.params.id));
-    if (!note) {
-        return res.status(404).json({ error: 'Note not found' });
-    }   
-    if (typeof req.body.title === 'string') note.title = req.body.title.trim();
-    if (typeof req.body.done === 'boolean') note.done = req.body.done;
-    res.json(note);
-});
-
-app.delete('/notes/:id', (req, res) => {
-    const Index = notes.findIndex((n) => n.id === Number(req.params.id));
-if (Index === -1) {
-    return res.status(404).json({ error: 'Note not found' });
-    }
-notes.splice(Index, 1);
-res.status(204).send();
-});
+app.use('/api/auth', authRoutes);
+app.use('/api/projects', projectRoutes);
 
 app.use((req, res) => {
-    res.status(404).json({ error: 'RRoute not found' });
+  res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
 });
 
-app.listen(port, () => {
-    console.log(`Notes API is Listening on http://localhost:${port}`);
+app.use((err, req, res, next) => {
+  if (err.name === 'CastError') {
+    return res.status(400).json({ error: { code: 'INVALID_ID', message: 'Invalid resource ID' } });
+  }
+  console.error(err);
+  res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong' } });
 });
+
+async function startServer() {
+  try {
+    if (!process.env.MONGO_URI) {
+      throw new Error('MONGO_URI is missing in .env');
+    }
+    await mongoose.connect(process.env.MONGO_URI);
+    console.log('MongoDB connected');
+
+    app.listen(port, () => {
+      console.log(`TeamFlow API is listening on http://localhost:${port}`);
+    });
+  } catch (err) {
+    console.error('Failed to start server:', err.message);
+    process.exit(1);
+  }
+}
+
+startServer();
