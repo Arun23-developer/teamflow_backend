@@ -7,6 +7,8 @@ const cookieParser = require('cookie-parser');
 
 const authRoutes = require('./routes/auth.routes');
 const projectRoutes = require('./routes/project.routes');
+const taskRoutes = require('./routes/task.routes');
+app.use('/api/projects/:projectId/tasks', taskRoutes);
 
 const app = express();
 const port = process.env.PORT || 5000;
