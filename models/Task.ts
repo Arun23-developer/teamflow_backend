@@ -27,5 +27,5 @@ taskSchema.index({ projectId: 1, dueDate: 1 });
 export type ITask = InferSchemaType<typeof taskSchema>;
 export type TaskDocument = HydratedDocument<ITask>;
 
-const Task = mongoose.model('Task', taskSchema);
+export const Task = mongoose.model('Task', taskSchema);
 export default Task;
