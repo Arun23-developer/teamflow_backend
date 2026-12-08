@@ -7,7 +7,6 @@ import cookieParser from 'cookie-parser';
 import { connectDB } from './db.js';
 import authRoutes from './routes/auth.routes.js';
 import projectRoutes from './routes/project.routes.js';
-import taskRoutes from './routes/task.routes.js';
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -28,7 +27,6 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
-app.use('/api/projects/:projectId/tasks', taskRoutes);
 
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });

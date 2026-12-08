@@ -27,5 +27,5 @@ export type IProjectMember = InferSchemaType<typeof memberSchema>;
 export type IProject = InferSchemaType<typeof projectSchema>;
 export type ProjectDocument = HydratedDocument<IProject>;
 
-const Project = mongoose.model('Project', projectSchema);
+export const Project = mongoose.model('Project', projectSchema);
 export default Project;

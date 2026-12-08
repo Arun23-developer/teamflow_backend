@@ -1,3 +1,4 @@
+import 'express';
 import type { ProjectDocument, ProjectRole } from '../models/Project.js';
 
 export interface AuthUser {
@@ -6,14 +7,10 @@ export interface AuthUser {
   email: string;
 }
 
-declare global {
-  namespace Express {
-    interface Request {
-      user?: AuthUser;
-      project?: ProjectDocument;
-      projectRole?: ProjectRole;
-    }
+declare module 'express-serve-static-core' {
+  interface Request {
+    user?: AuthUser;
+    project?: ProjectDocument;
+    projectRole?: ProjectRole;
   }
 }
-
-export {};

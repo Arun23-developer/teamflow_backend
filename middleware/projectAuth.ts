@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
-import Project from '../models/Project.js';
+import { Project } from '../models/Project.js';
 
 export async function requireProjectMember(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {

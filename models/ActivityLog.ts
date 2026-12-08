@@ -31,5 +31,5 @@ const activityLogSchema = new Schema(
 export type IActivityLog = InferSchemaType<typeof activityLogSchema>;
 export type ActivityLogDocument = HydratedDocument<IActivityLog>;
 
-const ActivityLog = mongoose.model('ActivityLog', activityLogSchema);
+export const ActivityLog = mongoose.model('ActivityLog', activityLogSchema);
 export default ActivityLog;

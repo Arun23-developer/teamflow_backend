@@ -6,6 +6,7 @@ import Task from '../models/Task.js';
 import ActivityLog from '../models/ActivityLog.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireProjectMember, requireProjectOwner } from '../middleware/projectAuth.js';
+import taskRoutes from './task.routes.js';
 
 const router = express.Router();
 
@@ -213,5 +214,7 @@ router.delete(
     }
   }
 );
+
+router.use('/:projectId/tasks', taskRoutes);
 
 export default router;
