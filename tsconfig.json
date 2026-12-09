@@ -16,9 +16,11 @@
   "include": [
     "server.ts",
     "db.ts",
+    "controllers/**/*.ts",
     "middleware/**/*.ts",
     "models/**/*.ts",
     "routes/**/*.ts",
+    "scripts/**/*.ts",
     "types/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]
