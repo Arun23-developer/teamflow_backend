@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
-import { app } from '../app';
-import { User } from '../models/User';
-import { Project } from '../models/Project';
-import { Task } from '../models/Task';
-import { Comment } from '../models/Comment';
-import { ActivityLog } from '../models/ActivityLog';
+import { app } from '../src/app';
+import { User } from '../src/models/User';
+import { Project } from '../src/models/Project';
+import { Task } from '../src/models/Task';
+import { Comment } from '../src/models/Comment';
+import { ActivityLog } from '../src/models/ActivityLog';
 
 beforeAll(async () => {
   const testUri = process.env.MONGO_URI_TEST;
