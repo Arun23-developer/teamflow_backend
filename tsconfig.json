@@ -15,6 +15,7 @@
   },
   "include": [
     "server.ts",
+    "app.ts",
     "db.ts",
     "controllers/**/*.ts",
     "middleware/**/*.ts",

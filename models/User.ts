@@ -13,5 +13,5 @@ const userSchema = new Schema(
 export type IUser = InferSchemaType<typeof userSchema>;
 export type UserDocument = HydratedDocument<IUser>;
 
-const User = mongoose.model('User', userSchema);
+export const User = mongoose.model('User', userSchema);
 export default User;
