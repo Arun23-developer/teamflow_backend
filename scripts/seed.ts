@@ -377,25 +377,25 @@ async function seed(): Promise<void> {
         taskId: insertedP1Tasks[4]._id,
         projectId: project1._id,
         authorId: alice._id,
-        content: 'Make sure horizontal scroll keeps column headers sticky on mobile viewports.',
+        body: 'Make sure horizontal scroll keeps column headers sticky on mobile viewports.',
       },
       {
         taskId: insertedP1Tasks[4]._id,
         projectId: project1._id,
         authorId: carol._id,
-        content: 'Updated the board layout CSS; testing drag transitions next.',
+        body: 'Updated the board layout CSS; testing drag transitions next.',
       },
       {
         taskId: insertedP1Tasks[5]._id,
         projectId: project1._id,
         authorId: bob._id,
-        content: 'Verified 409 CONFLICT payload returns current version mismatch cleanly.',
+        body: 'Verified 409 CONFLICT payload returns current version mismatch cleanly.',
       },
       {
         taskId: insertedP2Tasks[4]._id,
         projectId: project2._id,
         authorId: carol._id,
-        content: 'Wiring the mobile comment composer to POST /api/tasks/:id/comments.',
+        body: 'Wiring the mobile comment composer to POST /api/tasks/:id/comments.',
       },
     ]);
 

@@ -5,7 +5,7 @@ const commentSchema = new Schema(
     taskId: { type: Schema.Types.ObjectId, ref: 'Task', required: true, index: true },
     projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
     authorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    content: { type: String, required: true, trim: true, maxlength: 2000 },
+    body: { type: String, required: true, trim: true, maxlength: 2000 },
   },
   { timestamps: true }
 );

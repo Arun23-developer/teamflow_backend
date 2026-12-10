@@ -22,6 +22,10 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
+app.get('/', (_req: Request, res: Response) => {
+  res.json({ message: 'TeamFlow API is running', health: '/api/health' });
+});
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ message: 'TeamFlow API is running' });
 });
