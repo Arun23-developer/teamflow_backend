@@ -5,6 +5,7 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
+  createdAt?: Date | string;
 }
 
 declare module 'express-serve-static-core' {

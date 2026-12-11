@@ -3,13 +3,16 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import swaggerUi from 'swagger-ui-express';
 
+import { openApiSpec } from './docs/openapi.js';
 import authRoutes from './routes/auth.routes.js';
 import projectRoutes from './routes/project.routes.js';
 import commentRoutes from './routes/comment.routes.js';
 
 export const app = express();
 
+app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
 app.use(helmet());
 app.use(
   cors({
@@ -21,12 +24,37 @@ app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
 app.get('/', (_req: Request, res: Response) => {
-  res.json({ message: 'TeamFlow API is running', health: '/api/health' });
+  res.json({
+    message: 'TeamFlow API is running',
+    health: '/api/health',
+    docs: '/api/docs',
+    openApiSpec: '/api/docs.json',
+  });
 });
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ message: 'TeamFlow API is running' });
 });
+
+app.get('/api/docs.json', (_req: Request, res: Response) => {
+  res.json(openApiSpec);
+});
+
+app.use(
+  '/api/docs',
+  (_req: Request, res: Response, next: NextFunction) => {
+    res.removeHeader('Content-Security-Policy');
+    next();
+  },
+  swaggerUi.serve,
+  swaggerUi.setup(openApiSpec, {
+    customSiteTitle: 'TeamFlow API Documentation',
+    swaggerOptions: {
+      persistAuthorization: true,
+      withCredentials: true,
+    },
+  })
+);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);

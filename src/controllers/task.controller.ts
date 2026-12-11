@@ -390,13 +390,6 @@ export async function updateTask(req: Request, res: Response, next: NextFunction
       return;
     }
 
-    if (existing.version !== version) {
-      res.status(409).json({
-        error: { code: 'CONFLICT', message: 'Task was updated by another user. Please reload the latest version.' },
-      });
-      return;
-    }
-
     const isOwner = req.projectRole === 'owner';
     const isCreator = existing.createdBy.toString() === req.user.id;
     const isEditingCoreFields =
@@ -412,6 +405,13 @@ export async function updateTask(req: Request, res: Response, next: NextFunction
     if (assigneeId !== undefined && !isOwner) {
       res.status(403).json({
         error: { code: 'FORBIDDEN', message: 'Only the project owner can assign or reassign tasks' },
+      });
+      return;
+    }
+
+    if (existing.version !== version) {
+      res.status(409).json({
+        error: { code: 'CONFLICT', message: 'Task was updated by another user. Please reload the latest version.' },
       });
       return;
     }
@@ -471,7 +471,7 @@ export async function updateTask(req: Request, res: Response, next: NextFunction
       updatedTask = await Task.findOneAndUpdate(
         { _id: existing._id, projectId, version },
         { $set: updates, $inc: { version: 1 } },
-        { returnDocument: 'after', session }
+        { returnDocument: 'after', runValidators: true, session }
       );
 
       if (!updatedTask) {

@@ -115,7 +115,7 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
     const currentUserId = new mongoose.Types.ObjectId(req.user.id);
     const nowUtc = new Date();
 
-    const [facetResults, recentActivity] = await Promise.all([
+    const [facetResults, recentActivity, assignedToMeTasks] = await Promise.all([
       Task.aggregate<DashboardFacetResult>([
         { $match: { projectId } },
         {
@@ -133,7 +133,7 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
                       $cond: [
                         {
                           $and: [
-                            { $ne: ['$dueDate', null] },
+                            { $eq: [{ $type: '$dueDate' }, 'date'] },
                             { $lt: ['$dueDate', nowUtc] },
                             { $ne: ['$status', 'Done'] },
                           ],
@@ -167,7 +167,7 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
                       $cond: [
                         {
                           $and: [
-                            { $ne: ['$dueDate', null] },
+                            { $eq: [{ $type: '$dueDate' }, 'date'] },
                             { $lt: ['$dueDate', nowUtc] },
                             { $ne: ['$status', 'Done'] },
                           ],
@@ -186,7 +186,11 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
       ActivityLog.find({ projectId })
         .sort({ createdAt: -1 })
         .limit(10)
-        .populate('actorId', 'name email'),
+        .populate('actorId', 'name email')
+        .populate('taskId', 'title status'),
+      Task.find({ projectId, assigneeId: currentUserId })
+        .sort({ dueDate: 1, createdAt: -1 })
+        .select('title status priority dueDate version'),
       req.project.populate('members.userId', 'name email'),
     ]);
 
@@ -271,6 +275,7 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
         ? Math.round((totals.completedTasks / totals.totalTasks) * 1000) / 10
         : 0;
 
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       project: {
         id: projectId,
@@ -288,6 +293,7 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
         byPriority,
         byAssignee,
       },
+      assignedToMeTasks,
       recentActivity,
     });
   } catch (err) {

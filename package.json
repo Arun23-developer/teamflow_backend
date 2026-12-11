@@ -5,9 +5,12 @@
   "main": "dist/server.js",
   "scripts": {
     "test": "vitest run",
+    "test:unit": "vitest run tests/auth.test.ts tests/projects.test.ts tests/docs.test.ts tests/seed.test.ts",
+    "test:integration": "vitest run tests/integration.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "docs:export": "tsx src/scripts/export-docs.ts",
     "start": "node dist/server.js",
     "seed": "tsx src/scripts/seed.ts"
   },
@@ -25,6 +28,7 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.2",
+    "swagger-ui-express": "^5.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -35,6 +39,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.11",
     "@types/supertest": "^7.2.1",
+    "@types/swagger-ui-express": "^4.1.8",
     "nodemon": "^3.1.11",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",

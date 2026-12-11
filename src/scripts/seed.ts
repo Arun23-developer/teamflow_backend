@@ -6,9 +6,51 @@ import User from '../models/User.js';
 import Project from '../models/Project.js';
 import Task, { type TaskPriority, type TaskStatus } from '../models/Task.js';
 import Comment from '../models/Comment.js';
-import ActivityLog from '../models/ActivityLog.js';
+import ActivityLog, { type ActivityAction } from '../models/ActivityLog.js';
 
-interface TaskSeedSpec {
+export const DEMO_PASSWORD = 'Password123!';
+
+export interface DemoAccountSpec {
+  name: string;
+  email: string;
+  password: string;
+  summary: string;
+}
+
+export const DEMO_ACCOUNTS: readonly DemoAccountSpec[] = [
+  {
+    name: 'Alice Chen',
+    email: 'alice@teamflow.dev',
+    password: DEMO_PASSWORD,
+    summary: 'Owner: TeamFlow Web Platform | Member: Mobile Companion App',
+  },
+  {
+    name: 'Bob Patel',
+    email: 'bob@teamflow.dev',
+    password: DEMO_PASSWORD,
+    summary: 'Member: TeamFlow Web Platform | Owner: Mobile Companion App',
+  },
+  {
+    name: 'Carol Diaz',
+    email: 'carol@teamflow.dev',
+    password: DEMO_PASSWORD,
+    summary: 'Member: TeamFlow Web Platform | Member: Mobile Companion App',
+  },
+  {
+    name: 'David Kim',
+    email: 'david@teamflow.dev',
+    password: DEMO_PASSWORD,
+    summary: 'Member: TeamFlow Web Platform | Non-member: Mobile Companion App',
+  },
+  {
+    name: 'Eva Brooks',
+    email: 'eva@teamflow.dev',
+    password: DEMO_PASSWORD,
+    summary: 'Non-member: TeamFlow Web Platform | Member: Mobile Companion App',
+  },
+];
+
+export interface TaskSeedSpec {
   title: string;
   description: string;
   status: TaskStatus;
@@ -16,6 +58,16 @@ interface TaskSeedSpec {
   assigneeIndex: number | null;
   creatorIndex: number;
   dueOffsetDays: number | null;
+}
+
+export interface SeedSummary {
+  database: string;
+  users: number;
+  projects: number;
+  tasks: number;
+  comments: number;
+  activityLogs: number;
+  demoAccounts: readonly DemoAccountSpec[];
 }
 
 function addDays(base: Date, offsetDays: number | null): Date | null {
@@ -27,7 +79,11 @@ function addDays(base: Date, offsetDays: number | null): Date | null {
   return d;
 }
 
-const PROJECT_1_TASKS: TaskSeedSpec[] = [
+function minutesAgo(base: Date, minutes: number): Date {
+  return new Date(base.getTime() - minutes * 60_000);
+}
+
+export const PROJECT_1_TASKS: TaskSeedSpec[] = [
   {
     title: 'Design system typography and color tokens',
     description: 'Define shared CSS variables and contrast-checked palette for light and dark surfaces.',
@@ -174,7 +230,7 @@ const PROJECT_1_TASKS: TaskSeedSpec[] = [
   },
 ];
 
-const PROJECT_2_TASKS: TaskSeedSpec[] = [
+export const PROJECT_2_TASKS: TaskSeedSpec[] = [
   {
     title: 'Bootstrap React Native navigation stack',
     description: 'Set up bottom tab navigator and authenticated stack screens.',
@@ -303,60 +359,74 @@ const PROJECT_2_TASKS: TaskSeedSpec[] = [
   },
 ];
 
-async function seed(): Promise<void> {
-  try {
-    await connectDB();
+interface SeedActivityInput {
+  projectId: mongoose.Types.ObjectId;
+  actorId: mongoose.Types.ObjectId;
+  action: ActivityAction;
+  taskId?: mongoose.Types.ObjectId;
+  taskTitleSnapshot?: string;
+  previousValue?: unknown;
+  newValue?: unknown;
+  createdAt?: Date;
+}
 
-    await Promise.all([
-      Comment.deleteMany({}),
-      ActivityLog.deleteMany({}),
-      Task.deleteMany({}),
-      Project.deleteMany({}),
-      User.deleteMany({}),
-    ]);
+/** Populate the active Mongoose connection with idempotent TeamFlow demo data. */
+export async function seedDatabase(now: Date = new Date()): Promise<SeedSummary> {
+  await Promise.all([
+    Comment.deleteMany({}),
+    ActivityLog.deleteMany({}),
+    Task.deleteMany({}),
+    Project.deleteMany({}),
+    User.deleteMany({}),
+  ]);
 
-    const passwordHash = await bcrypt.hash('Password123!', 10);
+  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
 
-    const users = await User.insertMany([
-      { name: 'Alice Chen', email: 'alice@teamflow.dev', passwordHash },
-      { name: 'Bob Patel', email: 'bob@teamflow.dev', passwordHash },
-      { name: 'Carol Diaz', email: 'carol@teamflow.dev', passwordHash },
-      { name: 'David Kim', email: 'david@teamflow.dev', passwordHash },
-      { name: 'Eva Brooks', email: 'eva@teamflow.dev', passwordHash },
-    ]);
+  const users = await User.insertMany(
+    DEMO_ACCOUNTS.map((account) => ({
+      name: account.name,
+      email: account.email,
+      passwordHash,
+    }))
+  );
 
-    const [alice, bob, carol, david, eva] = users;
+  const [alice, bob, carol, david, eva] = users;
 
-    const projects = await Project.insertMany([
-      {
-        name: 'TeamFlow Web Platform',
-        description: 'Core web application, REST API, and project dashboard.',
-        ownerId: alice._id,
-        members: [
-          { userId: alice._id, role: 'owner' },
-          { userId: bob._id, role: 'member' },
-          { userId: carol._id, role: 'member' },
-          { userId: david._id, role: 'member' },
-        ],
-      },
-      {
-        name: 'Mobile Companion App',
-        description: 'iOS and Android client synced with the TeamFlow API.',
-        ownerId: bob._id,
-        members: [
-          { userId: bob._id, role: 'owner' },
-          { userId: alice._id, role: 'member' },
-          { userId: carol._id, role: 'member' },
-          { userId: eva._id, role: 'member' },
-        ],
-      },
-    ]);
+  const projects = await Project.insertMany([
+    {
+      name: 'TeamFlow Web Platform',
+      description: 'Core web application, REST API, and project dashboard.',
+      ownerId: alice._id,
+      members: [
+        { userId: alice._id, role: 'owner' },
+        { userId: bob._id, role: 'member' },
+        { userId: carol._id, role: 'member' },
+        { userId: david._id, role: 'member' },
+      ],
+    },
+    {
+      name: 'Mobile Companion App',
+      description: 'iOS and Android client synced with the TeamFlow API.',
+      ownerId: bob._id,
+      members: [
+        { userId: bob._id, role: 'owner' },
+        { userId: alice._id, role: 'member' },
+        { userId: carol._id, role: 'member' },
+        { userId: eva._id, role: 'member' },
+      ],
+    },
+  ]);
 
-    const [project1, project2] = projects;
-    const now = new Date();
+  const [project1, project2] = projects;
 
-    const buildTaskDocs = (projectId: mongoose.Types.ObjectId, specs: TaskSeedSpec[]) =>
-      specs.map((spec) => ({
+  const buildTaskDocs = (
+    projectId: mongoose.Types.ObjectId,
+    specs: TaskSeedSpec[],
+    baseOffsetMinutes: number
+  ) =>
+    specs.map((spec, idx) => {
+      const createdAt = minutesAgo(now, baseOffsetMinutes - idx * 20);
+      return {
         projectId,
         title: spec.title,
         description: spec.description,
@@ -366,97 +436,186 @@ async function seed(): Promise<void> {
         dueDate: addDays(now, spec.dueOffsetDays),
         createdBy: users[spec.creatorIndex]._id,
         version: spec.status === 'Backlog' ? 0 : 1,
-      }));
+        createdAt,
+        updatedAt: createdAt,
+      };
+    });
 
-    const insertedP1Tasks = await Task.insertMany(buildTaskDocs(project1._id, PROJECT_1_TASKS));
-    const insertedP2Tasks = await Task.insertMany(buildTaskDocs(project2._id, PROJECT_2_TASKS));
-    const allTasks = [...insertedP1Tasks, ...insertedP2Tasks];
+  const insertedP1Tasks = await Task.insertMany(buildTaskDocs(project1._id, PROJECT_1_TASKS, 900));
+  const insertedP2Tasks = await Task.insertMany(buildTaskDocs(project2._id, PROJECT_2_TASKS, 560));
+  const allTasks = [...insertedP1Tasks, ...insertedP2Tasks];
 
-    await Comment.insertMany([
-      {
-        taskId: insertedP1Tasks[4]._id,
-        projectId: project1._id,
-        authorId: alice._id,
-        body: 'Make sure horizontal scroll keeps column headers sticky on mobile viewports.',
-      },
-      {
-        taskId: insertedP1Tasks[4]._id,
-        projectId: project1._id,
-        authorId: carol._id,
-        body: 'Updated the board layout CSS; testing drag transitions next.',
-      },
-      {
-        taskId: insertedP1Tasks[5]._id,
-        projectId: project1._id,
-        authorId: bob._id,
-        body: 'Verified 409 CONFLICT payload returns current version mismatch cleanly.',
-      },
-      {
-        taskId: insertedP2Tasks[4]._id,
-        projectId: project2._id,
-        authorId: carol._id,
-        body: 'Wiring the mobile comment composer to POST /api/tasks/:id/comments.',
-      },
-    ]);
+  const comments = await Comment.insertMany([
+    {
+      taskId: insertedP1Tasks[4]._id,
+      projectId: project1._id,
+      authorId: alice._id,
+      body: 'Make sure horizontal scroll keeps column headers sticky on mobile viewports.',
+      createdAt: minutesAgo(now, 120),
+      updatedAt: minutesAgo(now, 120),
+    },
+    {
+      taskId: insertedP1Tasks[4]._id,
+      projectId: project1._id,
+      authorId: carol._id,
+      body: 'Updated the board layout CSS; testing drag transitions next.',
+      createdAt: minutesAgo(now, 95),
+      updatedAt: minutesAgo(now, 95),
+    },
+    {
+      taskId: insertedP1Tasks[5]._id,
+      projectId: project1._id,
+      authorId: bob._id,
+      body: 'Verified 409 CONFLICT payload returns current version mismatch cleanly.',
+      createdAt: minutesAgo(now, 70),
+      updatedAt: minutesAgo(now, 70),
+    },
+    {
+      taskId: insertedP1Tasks[6]._id,
+      projectId: project1._id,
+      authorId: david._id,
+      body: 'Added unit coverage comparing Critical > High > Medium > Low sort rank.',
+      createdAt: minutesAgo(now, 50),
+      updatedAt: minutesAgo(now, 50),
+    },
+    {
+      taskId: insertedP2Tasks[4]._id,
+      projectId: project2._id,
+      authorId: carol._id,
+      body: 'Wiring the mobile comment composer to POST /api/tasks/:id/comments.',
+      createdAt: minutesAgo(now, 40),
+      updatedAt: minutesAgo(now, 40),
+    },
+    {
+      taskId: insertedP2Tasks[3]._id,
+      projectId: project2._id,
+      authorId: eva._id,
+      body: 'Verified pull-to-refresh preserves active status and priority filter chips.',
+      createdAt: minutesAgo(now, 25),
+      updatedAt: minutesAgo(now, 25),
+    },
+  ]);
 
-    const activityDocs: Array<{
-      projectId: mongoose.Types.ObjectId;
-      actorId: mongoose.Types.ObjectId;
-      action: 'MEMBER_ADDED' | 'TASK_CREATED' | 'STATUS_CHANGED' | 'ASSIGNEE_CHANGED';
-      taskId?: mongoose.Types.ObjectId;
-      taskTitleSnapshot?: string;
-      previousValue?: unknown;
-      newValue?: unknown;
-    }> = [
-      {
-        projectId: project1._id,
-        actorId: alice._id,
-        action: 'MEMBER_ADDED',
-        newValue: { userId: bob._id, email: bob.email, name: bob.name },
-      },
-      {
-        projectId: project1._id,
-        actorId: alice._id,
-        action: 'MEMBER_ADDED',
-        newValue: { userId: carol._id, email: carol.email, name: carol.name },
-      },
-      {
-        projectId: project2._id,
-        actorId: bob._id,
-        action: 'MEMBER_ADDED',
-        newValue: { userId: eva._id, email: eva.email, name: eva.name },
-      },
-    ];
+  const rawActivities: SeedActivityInput[] = [
+    {
+      projectId: project1._id,
+      actorId: alice._id,
+      action: 'MEMBER_ADDED',
+      newValue: { userId: bob._id, email: bob.email, name: bob.name },
+    },
+    {
+      projectId: project1._id,
+      actorId: alice._id,
+      action: 'MEMBER_ADDED',
+      newValue: { userId: carol._id, email: carol.email, name: carol.name },
+    },
+    {
+      projectId: project1._id,
+      actorId: alice._id,
+      action: 'MEMBER_ADDED',
+      newValue: { userId: david._id, email: david.email, name: david.name },
+    },
+    {
+      projectId: project2._id,
+      actorId: bob._id,
+      action: 'MEMBER_ADDED',
+      newValue: { userId: alice._id, email: alice.email, name: alice.name },
+    },
+    {
+      projectId: project2._id,
+      actorId: bob._id,
+      action: 'MEMBER_ADDED',
+      newValue: { userId: carol._id, email: carol.email, name: carol.name },
+    },
+    {
+      projectId: project2._id,
+      actorId: bob._id,
+      action: 'MEMBER_ADDED',
+      newValue: { userId: eva._id, email: eva.email, name: eva.name },
+    },
+  ];
 
-    for (const task of allTasks) {
-      activityDocs.push({
+  for (const task of allTasks) {
+    rawActivities.push({
+      projectId: task.projectId,
+      actorId: task.createdBy,
+      action: 'TASK_CREATED',
+      taskId: task._id,
+      taskTitleSnapshot: task.title,
+      newValue: { status: task.status, priority: task.priority },
+    });
+
+    if (task.status !== 'Backlog') {
+      rawActivities.push({
         projectId: task.projectId,
-        actorId: task.createdBy,
-        action: 'TASK_CREATED',
+        actorId: task.assigneeId ?? task.createdBy,
+        action: 'STATUS_CHANGED',
         taskId: task._id,
         taskTitleSnapshot: task.title,
-        newValue: { status: task.status, priority: task.priority },
+        previousValue: 'Backlog',
+        newValue: task.status,
       });
-
-      if (task.status !== 'Backlog') {
-        activityDocs.push({
-          projectId: task.projectId,
-          actorId: task.assigneeId ?? task.createdBy,
-          action: 'STATUS_CHANGED',
-          taskId: task._id,
-          taskTitleSnapshot: task.title,
-          previousValue: 'Backlog',
-          newValue: task.status,
-        });
-      }
     }
+  }
 
-    await ActivityLog.insertMany(activityDocs);
+  rawActivities.push(
+    {
+      projectId: project1._id,
+      actorId: alice._id,
+      action: 'ASSIGNEE_CHANGED',
+      taskId: insertedP1Tasks[6]._id,
+      taskTitleSnapshot: insertedP1Tasks[6].title,
+      previousValue: null,
+      newValue: david._id.toString(),
+    },
+    {
+      projectId: project2._id,
+      actorId: bob._id,
+      action: 'ASSIGNEE_CHANGED',
+      taskId: insertedP2Tasks[3]._id,
+      taskTitleSnapshot: insertedP2Tasks[3].title,
+      previousValue: null,
+      newValue: eva._id.toString(),
+    }
+  );
 
-    console.log(
-      `Seeded ${users.length} users, ${projects.length} projects, ${allTasks.length} tasks, 4 comments, and ${activityDocs.length} activity logs.`
-    );
-    console.log('Sample login credentials: alice@teamflow.dev / Password123!');
+  // Assign monotonically increasing timestamps so timeline and top-10 dashboard ordering is deterministic.
+  const activityDocs = rawActivities.map((entry, idx) => ({
+    ...entry,
+    createdAt: minutesAgo(now, (rawActivities.length - idx) * 5),
+  }));
+
+  await ActivityLog.insertMany(activityDocs);
+
+  return {
+    database: mongoose.connection.name || 'default',
+    users: users.length,
+    projects: projects.length,
+    tasks: allTasks.length,
+    comments: comments.length,
+    activityLogs: activityDocs.length,
+    demoAccounts: DEMO_ACCOUNTS,
+  };
+}
+
+/** Format human-readable CLI output summarizing seeded counts and demo credentials. */
+export function formatDemoCredentialsReport(summary: SeedSummary): string {
+  const lines = [
+    `Seeded database "${summary.database}": ${summary.users} users, ${summary.projects} projects, ${summary.tasks} tasks, ${summary.comments} comments, and ${summary.activityLogs} activity logs.`,
+    '',
+    'Demo Account Credentials (shared password: Password123!):',
+    ...summary.demoAccounts.map(
+      (account) => `  - ${account.name}: ${account.email} / ${account.password} (${account.summary})`
+    ),
+  ];
+  return lines.join('\n');
+}
+
+async function runSeedCli(): Promise<void> {
+  try {
+    await connectDB();
+    const summary = await seedDatabase();
+    console.log(formatDemoCredentialsReport(summary));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('Seed failed:', message);
@@ -466,4 +625,6 @@ async function seed(): Promise<void> {
   }
 }
 
-void seed();
+if (require.main === module) {
+  void runSeedCli();
+}

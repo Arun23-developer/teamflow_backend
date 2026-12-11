@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 
 interface AuthTokenPayload extends JwtPayload {
@@ -7,43 +8,73 @@ interface AuthTokenPayload extends JwtPayload {
   tokenVersion?: unknown;
 }
 
+const TOKEN_COOKIE_NAME = 'token';
+
+function clearStaleCookieIfNeeded(res: Response, usedCookieToken: boolean): void {
+  if (!usedCookieToken) {
+    return;
+  }
+  res.clearCookie(TOKEN_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+  });
+}
+
+/** Verify JWT from Bearer header or httpOnly cookie and enforce DB tokenVersion revocation. */
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    next(new Error('JWT_SECRET is missing in environment'));
+    return;
+  }
+
+  const authHeader = req.headers.authorization;
+  const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() || undefined : undefined;
+  const cookieToken =
+    typeof req.cookies?.[TOKEN_COOKIE_NAME] === 'string' && req.cookies[TOKEN_COOKIE_NAME]
+      ? req.cookies[TOKEN_COOKIE_NAME]
+      : undefined;
+  const token = bearer || cookieToken;
+  const usedCookieToken = !bearer && Boolean(cookieToken);
+
+  if (!token) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+    return;
+  }
+
   try {
-    const authHeader = req.headers.authorization;
-    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : undefined;
-    const cookieToken = typeof req.cookies?.token === 'string' ? req.cookies.token : undefined;
-    const token = cookieToken || bearer;
-
-    if (!token) {
-      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
-      return;
-    }
-
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) {
-      throw new Error('JWT_SECRET is missing in environment');
-    }
-
-    const decoded = jwt.verify(token, jwtSecret) as AuthTokenPayload | string;
+    const decoded = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] }) as AuthTokenPayload | string;
     if (
       typeof decoded !== 'object' ||
       decoded === null ||
       typeof decoded.userId !== 'string' ||
-      typeof decoded.tokenVersion !== 'number'
+      !mongoose.isValidObjectId(decoded.userId) ||
+      typeof decoded.tokenVersion !== 'number' ||
+      !Number.isInteger(decoded.tokenVersion)
     ) {
+      clearStaleCookieIfNeeded(res, usedCookieToken);
       res.status(401).json({ error: { code: 'INVALID_TOKEN', message: 'Invalid or expired token' } });
       return;
     }
 
-    const user = await User.findById(decoded.userId).select('name email tokenVersion');
+    const user = await User.findById(decoded.userId).select('name email tokenVersion createdAt');
     if (!user || user.tokenVersion !== decoded.tokenVersion) {
+      clearStaleCookieIfNeeded(res, usedCookieToken);
       res.status(401).json({ error: { code: 'SESSION_REVOKED', message: 'Session expired or logged out' } });
       return;
     }
 
-    req.user = { id: user._id.toString(), name: user.name, email: user.email };
+    req.user = {
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      createdAt: user.createdAt,
+    };
     next();
   } catch {
+    clearStaleCookieIfNeeded(res, usedCookieToken);
     res.status(401).json({ error: { code: 'INVALID_TOKEN', message: 'Invalid or expired token' } });
   }
 }

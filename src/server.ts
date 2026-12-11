@@ -6,6 +6,14 @@ const port = process.env.PORT || 5000;
 
 async function startServer(): Promise<void> {
   try {
+    const jwtSecret = process.env.JWT_SECRET?.trim();
+    if (!jwtSecret) {
+      throw new Error('JWT_SECRET is missing in .env');
+    }
+    if (jwtSecret.length < 32) {
+      console.warn('Warning: JWT_SECRET should be at least 32 characters long');
+    }
+
     await connectDB();
 
     const server = app.listen(port, () => {

@@ -2,19 +2,45 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { app } from '../src/app';
+import { resetAuthRateLimiters } from '../src/routes/auth.routes';
 import { User } from '../src/models/User';
 import { Project } from '../src/models/Project';
 import { Task } from '../src/models/Task';
 import { Comment } from '../src/models/Comment';
 import { ActivityLog } from '../src/models/ActivityLog';
 
+function resolveDbIdentity(uri: string): { host: string; dbName: string } {
+  const parsed = new URL(uri);
+  const cleanPath = parsed.pathname.replace(/^\/+/, '');
+  return { host: parsed.host, dbName: cleanPath || 'test' };
+}
+
 beforeAll(async () => {
   const testUri = process.env.MONGO_URI_TEST;
   if (!testUri) throw new Error('MONGO_URI_TEST must be set for isolated integration tests');
+  if (process.env.MONGO_URI) {
+    if (testUri === process.env.MONGO_URI) {
+      throw new Error('MONGO_URI_TEST must not equal MONGO_URI');
+    }
+    try {
+      const mainId = resolveDbIdentity(process.env.MONGO_URI);
+      const testId = resolveDbIdentity(testUri);
+      if (mainId.host === testId.host && mainId.dbName === testId.dbName) {
+        throw new Error(
+          `MONGO_URI_TEST (${testId.dbName}) must point to an isolated database separate from MONGO_URI`
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('MONGO_URI_TEST')) {
+        throw err;
+      }
+    }
+  }
   await mongoose.connect(testUri);
 });
 
 beforeEach(async () => {
+  await resetAuthRateLimiters();
   await Promise.all([
     User.deleteMany({}),
     Project.deleteMany({}),
@@ -257,5 +283,97 @@ describe('TeamFlow Integration Tests', () => {
     // Comment remains preserved
     const commentsRes = await owner.agent.get(`/api/tasks/${taskId}/comments`);
     expect(commentsRes.body.comments).toHaveLength(1);
+  });
+
+  it('9. Rate-limits repeated failed login attempts in MongoDB integration flow', async () => {
+    await registerUser('Rate User', 'rate@test.com');
+
+    for (let i = 0; i < 5; i += 1) {
+      const failRes = await request(app).post('/api/auth/login').send({
+        email: 'rate@test.com',
+        password: 'WrongPassword!',
+      });
+      expect(failRes.status).toBe(401);
+    }
+
+    const limitedRes = await request(app).post('/api/auth/login').send({
+      email: 'rate@test.com',
+      password: 'Password123!',
+    });
+    expect(limitedRes.status).toBe(429);
+  });
+
+  it('10. Restricts project settings updates and deletion to project owner only', async () => {
+    const owner = await registerUser('Owner', 'owner-settings@test.com');
+    const member = await registerUser('Member', 'member-settings@test.com');
+
+    const projRes = await owner.agent.post('/api/projects').send({
+      name: 'Original Name',
+      description: 'Original Description',
+    });
+    const projectId = projRes.body.project._id;
+
+    await owner.agent
+      .post(`/api/projects/${projectId}/members`)
+      .send({ email: 'member-settings@test.com' });
+
+    const membersList = await member.agent.get(`/api/projects/${projectId}/members`);
+    expect(membersList.status).toBe(200);
+    expect(membersList.body.members).toHaveLength(2);
+
+    const memberPatch = await member.agent
+      .patch(`/api/projects/${projectId}`)
+      .send({ name: 'Hijacked' });
+    expect(memberPatch.status).toBe(403);
+
+    const memberDelete = await member.agent.delete(`/api/projects/${projectId}`);
+    expect(memberDelete.status).toBe(403);
+
+    const ownerPatch = await owner.agent
+      .patch(`/api/projects/${projectId}`)
+      .send({ name: 'Updated Name', description: 'Updated Description' });
+    expect(ownerPatch.status).toBe(200);
+    expect(ownerPatch.body.project.name).toBe('Updated Name');
+  });
+
+  it('11. Returns whole-project dashboard counts independent of pagination and 10 recent activities', async () => {
+    const owner = await registerUser('Owner', 'owner-dash@test.com');
+    const member = await registerUser('Member', 'member-dash@test.com');
+
+    const projRes = await owner.agent.post('/api/projects').send({ name: 'Dash Project' });
+    const projectId = projRes.body.project._id;
+
+    await owner.agent
+      .post(`/api/projects/${projectId}/members`)
+      .send({ email: 'member-dash@test.com' });
+
+    const pastDue = new Date(Date.now() - 86400000).toISOString();
+    await Promise.all(
+      Array.from({ length: 11 }, (_, i) =>
+        owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+          title: `Dash Task ${i + 1}`,
+          status: i < 4 ? 'To Do' : i < 8 ? 'In Progress' : 'Done',
+          assigneeId: i < 3 ? member.user.id : null,
+          dueDate: i < 2 || i === 10 ? pastDue : null,
+        })
+      )
+    );
+
+    const pageRes = await member.agent.get(`/api/projects/${projectId}/tasks?page=2&limit=2`);
+    expect(pageRes.status).toBe(200);
+    expect(pageRes.body.tasks).toHaveLength(2);
+
+    const dashRes = await member.agent.get(`/api/projects/${projectId}/dashboard`);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.stats.totalTasks).toBe(11);
+    expect(dashRes.body.stats.byStatus).toEqual({
+      Backlog: 0,
+      'To Do': 4,
+      'In Progress': 4,
+      Done: 3,
+    });
+    expect(dashRes.body.stats.overdueTasks).toBe(2);
+    expect(dashRes.body.stats.assignedToMeCount).toBe(3);
+    expect(dashRes.body.recentActivity).toHaveLength(10);
   });
 });
