@@ -7,12 +7,13 @@ import Task, {
   type TaskStatus,
 } from '../models/Task.js';
 import ActivityLog, { ACTIVITY_ACTIONS, type ActivityAction } from '../models/ActivityLog.js';
-import { requireAuth } from '../middleware/auth.js';
+import { ensureAuth } from '../middleware/auth.js';
 import { requireProjectMember } from '../middleware/projectAuth.js';
+import { parsePaginationQuery } from '../utils/pagination.js';
 
 const router = Router({ mergeParams: true });
 
-router.use(requireAuth, requireProjectMember);
+router.use(ensureAuth, requireProjectMember);
 
 interface DashboardTotalsRow {
   totalTasks: number;
@@ -49,7 +50,7 @@ router.get('/activity', async (req: Request, res: Response, next: NextFunction):
       return;
     }
 
-    const { action, taskId, page = '1', limit = '25' } = req.query;
+    const { action, taskId, page, limit } = req.query;
     const filter: {
       projectId: mongoose.Types.ObjectId;
       action?: ActivityAction;
@@ -73,15 +74,18 @@ router.get('/activity', async (req: Request, res: Response, next: NextFunction):
       filter.taskId = taskId;
     }
 
-    const pageStr = typeof page === 'string' ? page : '1';
-    const limitStr = typeof limit === 'string' ? limit : '25';
-    const pageNum = Math.max(1, parseInt(pageStr, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limitStr, 10) || 25));
-    const skip = (pageNum - 1) * limitNum;
+    const parsedPagination = parsePaginationQuery(page, limit, 25, 100);
+    if (!parsedPagination.ok) {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: parsedPagination.message },
+      });
+      return;
+    }
+    const { page: pageNum, limit: limitNum, skip } = parsedPagination;
 
     const [activities, total] = await Promise.all([
       ActivityLog.find(filter)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limitNum)
         .populate('actorId', 'name email')
@@ -115,7 +119,7 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
     const currentUserId = new mongoose.Types.ObjectId(req.user.id);
     const nowUtc = new Date();
 
-    const [facetResults, recentActivity, assignedToMeTasks] = await Promise.all([
+    const [facetResults, recentActivity, rawAssignedToMeTasks] = await Promise.all([
       Task.aggregate<DashboardFacetResult>([
         { $match: { projectId } },
         {
@@ -184,15 +188,30 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
         },
       ]),
       ActivityLog.find({ projectId })
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .limit(10)
         .populate('actorId', 'name email')
         .populate('taskId', 'title status'),
       Task.find({ projectId, assigneeId: currentUserId })
         .sort({ dueDate: 1, createdAt: -1 })
+        .limit(50)
         .select('title status priority dueDate version'),
       req.project.populate('members.userId', 'name email'),
     ]);
+
+    // Sort dated tasks ascending with undated (null dueDate) tasks placed last.
+    const assignedToMeTasks = [...rawAssignedToMeTasks].sort((a, b) => {
+      const aHasDue = a.dueDate instanceof Date;
+      const bHasDue = b.dueDate instanceof Date;
+      if (aHasDue !== bHasDue) {
+        return aHasDue ? -1 : 1;
+      }
+      if (aHasDue && bHasDue) {
+        const diff = (a.dueDate as Date).getTime() - (b.dueDate as Date).getTime();
+        if (diff !== 0) return diff;
+      }
+      return 0;
+    });
 
     const facet = facetResults[0] ?? {
       totals: [],
@@ -247,9 +266,33 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
       }
     }
 
-    const byAssignee = facet.byAssignee.map((row) => {
+    const assigneeStatsById = new Map<
+      string,
+      { userId: string; name: string; email: string | null; total: number; completed: number; overdue: number }
+    >();
+    for (const [memberId, info] of memberLookup.entries()) {
+      assigneeStatsById.set(memberId, {
+        userId: memberId,
+        name: info.name,
+        email: info.email,
+        total: 0,
+        completed: 0,
+        overdue: 0,
+      });
+    }
+
+    let unassignedStats: {
+      userId: null;
+      name: string;
+      email: null;
+      total: number;
+      completed: number;
+      overdue: number;
+    } | null = null;
+
+    for (const row of facet.byAssignee) {
       if (!row._id) {
-        return {
+        unassignedStats = {
           userId: null,
           name: 'Unassigned',
           email: null,
@@ -257,18 +300,31 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
           completed: row.completed,
           overdue: row.overdue,
         };
+        continue;
       }
       const idStr = row._id.toString();
       const info = memberLookup.get(idStr);
-      return {
+      assigneeStatsById.set(idStr, {
         userId: idStr,
         name: info?.name ?? 'Former Member',
         email: info?.email ?? null,
         total: row.total,
         completed: row.completed,
         overdue: row.overdue,
-      };
-    });
+      });
+    }
+
+    const byAssignee: Array<{
+      userId: string | null;
+      name: string;
+      email: string | null;
+      total: number;
+      completed: number;
+      overdue: number;
+    }> = Array.from(assigneeStatsById.values()).sort((a, b) => a.name.localeCompare(b.name));
+    if (unassignedStats) {
+      byAssignee.push(unassignedStats);
+    }
 
     const completionRate =
       totals.totalTasks > 0

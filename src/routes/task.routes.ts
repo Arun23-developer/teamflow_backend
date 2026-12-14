@@ -1,11 +1,11 @@
 import { Router } from 'express';
-import { requireAuth } from '../middleware/auth.js';
+import { ensureAuth } from '../middleware/auth.js';
 import { requireProjectMember } from '../middleware/projectAuth.js';
 import { listTasks, getTask, createTask, updateTask, deleteTask } from '../controllers/task.controller.js';
 
 const router = Router({ mergeParams: true });
 
-router.use(requireAuth, requireProjectMember);
+router.use(ensureAuth, requireProjectMember);
 
 router.get('/', listTasks);
 router.get('/:taskId', getTask);

@@ -1,0 +1,16 @@
+$kind: http-request
+url: "{{baseUrl}}/api/docs.json"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('OpenAPI 3.0.3 specification returns 200', () => {
+        pm.response.to.have.status(200);
+        const spec = pm.response.json();
+        pm.expect(spec.openapi).to.eql('3.0.3');
+        pm.expect(spec.info.title).to.eql('TeamFlow API');
+      });
+    language: text/javascript
+order: 2000

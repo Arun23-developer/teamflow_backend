@@ -1,0 +1,77 @@
+name: Automated API tests using Postman CLI
+
+on: push
+
+jobs:
+  automated-api-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install, Build & Run Unit Tests
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm run test:unit
+
+      - name: Start API Server
+        shell: pwsh
+        env:
+          PORT: '5000'
+          CLIENT_URL: http://localhost:3000
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          if (-not $env:MONGO_URI -or -not $env:JWT_SECRET) {
+            throw "Repository secrets MONGO_URI and JWT_SECRET are required to start the API server."
+          }
+          $proc = Start-Process -FilePath "node" -ArgumentList "dist/server.js" -PassThru -NoNewWindow -RedirectStandardOutput ".server.log" -RedirectStandardError ".server.err.log"
+          $proc.Id | Out-File -FilePath ".server.pid" -Encoding ascii
+          $ready = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $res = Invoke-RestMethod -Uri "http://localhost:5000/api/health" -TimeoutSec 2
+              if ($res.message) { $ready = $true; break }
+            } catch {}
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ready) {
+            if (Test-Path ".server.log") { Get-Content ".server.log" }
+            if (Test-Path ".server.err.log") { Get-Content ".server.err.log" }
+            throw "Backend failed to become healthy on port 5000"
+          }
+
+      - name: Install Postman CLI
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -InputFormat None -ExecutionPolicy AllSigned -Command "[System.Net.ServicePointManager]::SecurityProtocol = 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://dl-cli.pstmn.io/install/win64.ps1'))"
+          $postmanDir = Join-Path $env:LOCALAPPDATA "Postman"
+          if (Test-Path $postmanDir) {
+            $postmanDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Login to Postman CLI
+        run: postman login --with-api-key ${{ secrets.POSTMAN_API_KEY }}
+
+      - name: Run API tests
+        run: |
+          postman collection run "${{ github.workspace }}/docs/TeamFlow API" -e "postman/environments/New Environment.environment.yaml"
+
+      - name: Stop API Server
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path ".server.pid") {
+            $pidVal = (Get-Content ".server.pid" | Out-String).Trim()
+            if ($pidVal) {
+              Stop-Process -Id $pidVal -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item ".server.pid", ".server.log", ".server.err.log" -Force -ErrorAction SilentlyContinue
+          }

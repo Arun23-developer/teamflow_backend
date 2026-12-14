@@ -1,4 +1,5 @@
 import mongoose, { Schema, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { createCleanSchemaOptions } from './schemaOptions.js';
 
 export const ACTIVITY_ACTIONS = [
   'TASK_CREATED',
@@ -13,7 +14,7 @@ export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 
 const activityLogSchema = new Schema(
   {
-    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true },
     actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     action: {
       type: String,
@@ -25,8 +26,13 @@ const activityLogSchema = new Schema(
     previousValue: { type: Schema.Types.Mixed, default: null },
     newValue: { type: Schema.Types.Mixed, default: null },
   },
-  { timestamps: { createdAt: true, updatedAt: false } }
+  {
+    timestamps: { createdAt: true, updatedAt: false },
+    ...createCleanSchemaOptions(),
+  }
 );
+
+activityLogSchema.index({ projectId: 1, createdAt: -1 });
 
 export type IActivityLog = InferSchemaType<typeof activityLogSchema>;
 export type ActivityLogDocument = HydratedDocument<IActivityLog>;

@@ -1,4 +1,5 @@
 import mongoose, { Schema, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { createCleanSchemaOptions } from './schemaOptions.js';
 
 export type ProjectRole = 'owner' | 'member';
 
@@ -18,7 +19,10 @@ const projectSchema = new Schema(
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     members: { type: [memberSchema], default: [] },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    ...createCleanSchemaOptions(),
+  }
 );
 
 projectSchema.index({ 'members.userId': 1 });

@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/members/{{memberId}}"
+method: DELETE
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Remove project member returns 200', () => {
+        pm.response.to.have.status(200);
+      });
+    language: text/javascript
+order: 3000

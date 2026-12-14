@@ -1,4 +1,5 @@
 import mongoose, { Schema, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { createCleanSchemaOptions } from './schemaOptions.js';
 
 const userSchema = new Schema(
   {
@@ -9,22 +10,7 @@ const userSchema = new Schema(
   },
   {
     timestamps: true,
-    toJSON: {
-      transform(_doc, ret: Record<string, unknown>) {
-        delete ret.passwordHash;
-        delete ret.tokenVersion;
-        delete ret.__v;
-        return ret;
-      },
-    },
-    toObject: {
-      transform(_doc, ret: Record<string, unknown>) {
-        delete ret.passwordHash;
-        delete ret.tokenVersion;
-        delete ret.__v;
-        return ret;
-      },
-    },
+    ...createCleanSchemaOptions(['passwordHash', 'tokenVersion']),
   }
 );
 

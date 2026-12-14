@@ -1,0 +1,25 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "version": {{taskVersion}},
+      "status": "In Progress",
+      "priority": "Critical",
+      "assigneeId": "{{memberId}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Update task increments version', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.task.status).to.eql('In Progress');
+        pm.collectionVariables.set('taskVersion', String(data.task.version));
+      });
+    language: text/javascript
+order: 4000

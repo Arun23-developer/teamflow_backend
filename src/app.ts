@@ -10,9 +10,28 @@ import authRoutes from './routes/auth.routes.js';
 import projectRoutes from './routes/project.routes.js';
 import commentRoutes from './routes/comment.routes.js';
 
+/** Parse TRUST_PROXY safely so 'true', 'false', and numeric hop counts do not throw in Express. */
+export function parseTrustProxy(rawValue: string | undefined): boolean | number | string {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) {
+    return 'loopback';
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === 'true') {
+    return true;
+  }
+  if (lower === 'false') {
+    return false;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  return trimmed;
+}
+
 export const app = express();
 
-app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 app.use(helmet());
 app.use(
   cors({
@@ -40,13 +59,21 @@ app.get('/api/docs.json', (_req: Request, res: Response) => {
   res.json(openApiSpec);
 });
 
-app.use(
-  '/api/docs',
-  (_req: Request, res: Response, next: NextFunction) => {
-    res.removeHeader('Content-Security-Policy');
-    next();
-  },
-  swaggerUi.serve,
+const docsRouter = express.Router();
+docsRouter.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    next('router');
+    return;
+  }
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'"
+  );
+  next();
+});
+docsRouter.use(swaggerUi.serve);
+docsRouter.get(
+  '/',
   swaggerUi.setup(openApiSpec, {
     customSiteTitle: 'TeamFlow API Documentation',
     swaggerOptions: {
@@ -55,6 +82,7 @@ app.use(
     },
   })
 );
+app.use('/api/docs', docsRouter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
@@ -67,6 +95,17 @@ app.use((_req: Request, res: Response) => {
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
     res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Malformed JSON request body' } });
+    return;
+  }
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    (('type' in err && (err as { type?: unknown }).type === 'entity.too.large') ||
+      ('status' in err && (err as { status?: unknown }).status === 413))
+  ) {
+    res.status(413).json({
+      error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds 1MB limit' },
+    });
     return;
   }
   if (err instanceof Error && err.name === 'CastError') {

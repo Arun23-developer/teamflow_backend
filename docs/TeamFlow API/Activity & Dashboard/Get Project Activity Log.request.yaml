@@ -1,0 +1,24 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/activity?page=1&limit=25"
+method: GET
+queryParams:
+  - key: action
+    value: "STATUS_CHANGED"
+    disabled: true
+  - key: taskId
+    value: "{{taskId}}"
+    disabled: true
+  - key: page
+    value: "1"
+  - key: limit
+    value: "25"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Activity log returns 200 with recorded events', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.activities).to.be.an('array').that.is.not.empty;
+      });
+    language: text/javascript
+order: 1000

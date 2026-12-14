@@ -1,0 +1,14 @@
+$kind: http-request
+name: Get Current User Profile (/me)
+url: "{{baseUrl}}/api/auth/me"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Current profile matches authenticated owner', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.user.email).to.eql(pm.collectionVariables.get('ownerEmail'));
+      });
+    language: text/javascript
+order: 4000

@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/members"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('List members returns 200', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.members).to.be.an('array').that.is.not.empty;
+      });
+    language: text/javascript
+order: 5000

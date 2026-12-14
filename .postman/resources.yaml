@@ -1,0 +1,9 @@
+# Use this workspace to collaborate
+workspace:
+  id: 9a11d22b-52d9-48da-8c95-199e9d202bcc
+
+localResources:
+  collections:
+    - ../docs/TeamFlow API
+  specs:
+    - ../docs/openapi.json

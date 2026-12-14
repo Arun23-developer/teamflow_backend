@@ -1,0 +1,25 @@
+$kind: http-request
+url: "{{baseUrl}}/api/auth/login"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "email": "{{ownerEmail}}",
+      "password": "Password123!"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Login returns 200 and session token', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.token).to.be.a('string');
+        pm.collectionVariables.set('authToken', data.token);
+      });
+    language: text/javascript
+order: 3000

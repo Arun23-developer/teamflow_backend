@@ -1,0 +1,16 @@
+$kind: http-request
+url: "{{baseUrl}}/api/auth/logout"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Logout returns 200 and clears authToken', () => {
+        pm.response.to.have.status(200);
+        pm.collectionVariables.set('authToken', '');
+        pm.collectionVariables.set('projectId', '');
+        pm.collectionVariables.set('taskId', '');
+        pm.collectionVariables.set('commentId', '');
+        pm.collectionVariables.set('memberId', '');
+      });
+    language: text/javascript
+order: 5000

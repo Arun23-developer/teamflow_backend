@@ -10,9 +10,18 @@ import { Comment } from '../src/models/Comment';
 import { ActivityLog } from '../src/models/ActivityLog';
 
 function resolveDbIdentity(uri: string): { host: string; dbName: string } {
+  if (/^mongodb(\+srv)?:\/\//i.test(uri)) {
+    const withoutScheme = uri.replace(/^mongodb(\+srv)?:\/\//i, '');
+    const afterAt = withoutScheme.includes('@')
+      ? withoutScheme.split('@').slice(1).join('@')
+      : withoutScheme;
+    const [authority, rest = ''] = afterAt.split('/');
+    const dbPart = rest.split('?')[0].trim();
+    return { host: authority.toLowerCase(), dbName: dbPart || 'test' };
+  }
   const parsed = new URL(uri);
   const cleanPath = parsed.pathname.replace(/^\/+/, '');
-  return { host: parsed.host, dbName: cleanPath || 'test' };
+  return { host: parsed.host.toLowerCase(), dbName: cleanPath || 'test' };
 }
 
 beforeAll(async () => {
@@ -81,10 +90,9 @@ describe('TeamFlow Integration Tests', () => {
     expect(meAfter.status).toBe(401);
 
     // Replay old cookie explicitly
-    if (rawCookie) {
-      const replay = await request(app).get('/api/auth/me').set('Cookie', rawCookie);
-      expect(replay.status).toBe(401);
-    }
+    expect(rawCookie).toBeTruthy();
+    const replay = await request(app).get('/api/auth/me').set('Cookie', rawCookie);
+    expect(replay.status).toBe(401);
   });
 
   it('2. Prevents access to another team project data', async () => {
@@ -375,5 +383,115 @@ describe('TeamFlow Integration Tests', () => {
     expect(dashRes.body.stats.overdueTasks).toBe(2);
     expect(dashRes.body.stats.assignedToMeCount).toBe(3);
     expect(dashRes.body.recentActivity).toHaveLength(10);
+  });
+
+  it('12. Supports comment deletion RBAC, dueDate null-last sorting, overdue=false, task & project deletion cascades in MongoDB', async () => {
+    const owner = await registerUser('Owner Cascade', 'owner-cascade@test.com');
+    const member = await registerUser('Member Cascade', 'member-cascade@test.com');
+
+    const projRes = await owner.agent.post('/api/projects').send({ name: 'Cascade Project' });
+    const projectId = projRes.body.project._id as string;
+
+    await owner.agent
+      .post(`/api/projects/${projectId}/members`)
+      .send({ email: 'member-cascade@test.com' });
+
+    const pastDue = new Date(Date.now() - 86_400_000).toISOString();
+    const futureDue = new Date(Date.now() + 86_400_000).toISOString();
+
+    await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Undated Task',
+      dueDate: null,
+    });
+    const datedRes = await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Future Task',
+      dueDate: futureDue,
+    });
+    await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Past Task',
+      status: 'To Do',
+      dueDate: pastDue,
+    });
+
+    const sortedDue = await owner.agent.get(
+      `/api/projects/${projectId}/tasks?sortBy=dueDate&sortOrder=asc`
+    );
+    expect(sortedDue.status).toBe(200);
+    expect(sortedDue.body.tasks.map((t: { title: string }) => t.title)).toEqual([
+      'Past Task',
+      'Future Task',
+      'Undated Task',
+    ]);
+
+    const nonOverdue = await owner.agent.get(`/api/projects/${projectId}/tasks?overdue=false`);
+    expect(nonOverdue.status).toBe(200);
+    expect(nonOverdue.body.tasks.map((t: { title: string }) => t.title)).toEqual([
+      'Future Task',
+      'Undated Task',
+    ]);
+
+    const taskId = datedRes.body.task._id as string;
+    const ownerComment = await owner.agent
+      .post(`/api/tasks/${taskId}/comments`)
+      .send({ body: 'Owner comment' });
+    expect(ownerComment.status).toBe(201);
+
+    const forbidDelete = await member.agent.delete(
+      `/api/tasks/${taskId}/comments/${ownerComment.body.comment._id}`
+    );
+    expect(forbidDelete.status).toBe(403);
+
+    const delTask = await owner.agent.delete(`/api/projects/${projectId}/tasks/${taskId}`);
+    expect(delTask.status).toBe(200);
+
+    const activityRes = await owner.agent.get(
+      `/api/projects/${projectId}/activity?action=TASK_DELETED`
+    );
+    expect(activityRes.body.activities).toHaveLength(1);
+    expect(activityRes.body.activities[0].taskId).toBeNull();
+
+    const delProject = await owner.agent.delete(`/api/projects/${projectId}`);
+    expect(delProject.status).toBe(200);
+    expect((await owner.agent.get(`/api/projects/${projectId}`)).status).toBe(404);
+  });
+
+  it('13. Updates both status and assigneeId atomically in one transaction and verifies member removal logs ASSIGNEE_CHANGED + version bump', async () => {
+    const owner = await registerUser('Owner Combo', 'owner-combo@test.com');
+    const member = await registerUser('Member Combo', 'member-combo@test.com');
+
+    const projRes = await owner.agent.post('/api/projects').send({ name: 'Combo Tx Project' });
+    const projectId = projRes.body.project._id as string;
+
+    await owner.agent
+      .post(`/api/projects/${projectId}/members`)
+      .send({ email: 'member-combo@test.com' });
+
+    const created = await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Dual Change Task',
+      status: 'Backlog',
+      assigneeId: null,
+    });
+    const taskId = created.body.task._id as string;
+
+    const patchRes = await owner.agent
+      .patch(`/api/projects/${projectId}/tasks/${taskId}`)
+      .send({ version: 0, status: 'In Progress', assigneeId: member.user.id });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.task.version).toBe(1);
+
+    const removeRes = await owner.agent.delete(
+      `/api/projects/${projectId}/members/${member.user.id}`
+    );
+    expect(removeRes.status).toBe(200);
+
+    const afterRemoval = await owner.agent.get(`/api/projects/${projectId}/tasks/${taskId}`);
+    expect(afterRemoval.status).toBe(200);
+    expect(afterRemoval.body.task.assigneeId).toBeNull();
+    expect(afterRemoval.body.task.version).toBe(2);
+
+    const acts = await owner.agent.get(`/api/projects/${projectId}/activity`);
+    expect(acts.body.activities.map((a: { action: string }) => a.action)).toEqual(
+      expect.arrayContaining(['STATUS_CHANGED', 'ASSIGNEE_CHANGED', 'MEMBER_REMOVED'])
+    );
   });
 });

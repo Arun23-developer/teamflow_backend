@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import rateLimit, { MemoryStore } from 'express-rate-limit';
 import { z } from 'zod';
 import User from '../models/User.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, resolveJwtSecret } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -71,13 +71,13 @@ const loginSchema = z.object({
     .max(128, 'Password max 128 characters'),
 });
 
-let dummyPasswordHashPromise: Promise<string> | null = null;
+const DUMMY_PASSWORD_HASH_PROMISE = bcrypt.hash(
+  'dummy-timing-protection-value',
+  BCRYPT_SALT_ROUNDS
+);
 
 function getDummyPasswordHash(): Promise<string> {
-  if (!dummyPasswordHashPromise) {
-    dummyPasswordHashPromise = bcrypt.hash('dummy-timing-protection-value', BCRYPT_SALT_ROUNDS);
-  }
-  return dummyPasswordHashPromise;
+  return DUMMY_PASSWORD_HASH_PROMISE;
 }
 
 function getBaseCookieOptions(): CookieOptions {
@@ -97,7 +97,7 @@ function getAuthCookieOptions(): CookieOptions {
 }
 
 function signAuthToken(userId: string, tokenVersion: number): string {
-  const jwtSecret = process.env.JWT_SECRET;
+  const jwtSecret = resolveJwtSecret();
   if (!jwtSecret) {
     throw new Error('JWT_SECRET is missing in environment');
   }
@@ -120,10 +120,6 @@ function toPublicUser(user: { _id: { toString(): string }; name: string; email: 
 router.use((_req: Request, res: Response, next: NextFunction): void => {
   res.setHeader('Cache-Control', 'no-store');
   next();
-});
-
-router.get('/test', (_req: Request, res: Response) => {
-  res.json({ message: 'Auth routes ready' });
 });
 
 router.post('/register', registerLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {

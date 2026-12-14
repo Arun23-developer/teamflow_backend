@@ -4,6 +4,7 @@ import Task, { type TaskDocument } from '../models/Task.js';
 import Project, { type ProjectDocument, type ProjectRole } from '../models/Project.js';
 import Comment from '../models/Comment.js';
 import { requireAuth } from '../middleware/auth.js';
+import { parsePaginationQuery } from '../utils/pagination.js';
 
 const router = express.Router();
 
@@ -50,16 +51,19 @@ router.get('/:taskId/comments', async (req: Request, res: Response, next: NextFu
       return;
     }
 
-    const pageStr = typeof req.query.page === 'string' ? req.query.page : '1';
-    const limitStr = typeof req.query.limit === 'string' ? req.query.limit : '50';
-    const pageNum = Math.max(1, parseInt(pageStr, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limitStr, 10) || 50));
-    const skip = (pageNum - 1) * limitNum;
+    const parsedPagination = parsePaginationQuery(req.query.page, req.query.limit, 50, 100);
+    if (!parsedPagination.ok) {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: parsedPagination.message },
+      });
+      return;
+    }
+    const { page: pageNum, limit: limitNum, skip } = parsedPagination;
 
     const filter = { taskId: access.task._id };
     const [comments, total] = await Promise.all([
       Comment.find(filter)
-        .sort({ createdAt: 1 })
+        .sort({ createdAt: 1, _id: 1 })
         .skip(skip)
         .limit(limitNum)
         .populate('authorId', 'name email'),
@@ -154,7 +158,11 @@ router.delete(
         return;
       }
 
-      await Comment.deleteOne({ _id: comment._id });
+      const delRes = await Comment.deleteOne({ _id: comment._id });
+      if (delRes.deletedCount === 0) {
+        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Comment not found' } });
+        return;
+      }
       res.status(200).json({ message: 'Comment deleted' });
     } catch (err) {
       next(err);

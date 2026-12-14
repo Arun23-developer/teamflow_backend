@@ -1,0 +1,35 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/tasks?search=API&status=To%20Do,In%20Progress&priority=High,Critical&sortBy=priority&sortOrder=desc&page=1&limit=10"
+method: GET
+queryParams:
+  - key: search
+    value: "API"
+  - key: status
+    value: "To Do,In Progress"
+  - key: priority
+    value: "High,Critical"
+  - key: overdue
+    value: "false"
+    disabled: true
+  - key: assignee
+    value: "unassigned"
+    disabled: true
+  - key: sortBy
+    value: "priority"
+  - key: sortOrder
+    value: "desc"
+  - key: page
+    value: "1"
+  - key: limit
+    value: "10"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Filtered task query returns 200 and pagination meta', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.tasks).to.be.an('array').that.is.not.empty;
+        pm.expect(data.pagination.page).to.eql(1);
+      });
+    language: text/javascript
+order: 2000

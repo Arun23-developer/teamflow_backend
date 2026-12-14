@@ -1,0 +1,24 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/members"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "email": "{{memberEmail}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Add member returns 200 and includes added user', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        const targetEmail = pm.collectionVariables.get('memberEmail');
+        const found = (data.members || []).find((m) => m.email === targetEmail);
+        pm.expect(found).to.be.an('object');
+        pm.collectionVariables.set('memberId', found.id);
+      });
+    language: text/javascript
+order: 6000

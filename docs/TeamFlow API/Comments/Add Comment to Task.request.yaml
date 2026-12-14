@@ -1,0 +1,22 @@
+$kind: http-request
+url: "{{baseUrl}}/api/tasks/{{taskId}}/comments"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "body": "Swagger UI and Postman collection verified."
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Create comment returns 201 and saves commentId', () => {
+        pm.response.to.have.status(201);
+        const data = pm.response.json();
+        pm.expect(data.comment && data.comment._id).to.be.a('string');
+        pm.collectionVariables.set('commentId', data.comment._id);
+      });
+    language: text/javascript
+order: 1000

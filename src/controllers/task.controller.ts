@@ -11,6 +11,7 @@ import Task, {
 import type { ProjectDocument } from '../models/Project.js';
 import ActivityLog, { type ActivityAction } from '../models/ActivityLog.js';
 import Comment from '../models/Comment.js';
+import { parsePaginationQuery } from '../utils/pagination.js';
 
 interface TaskFilter {
   projectId: mongoose.Types.ObjectId;
@@ -19,6 +20,7 @@ interface TaskFilter {
   priority?: { $in: TaskPriority[] };
   assigneeId?: mongoose.Types.ObjectId | null;
   dueDate?: { $lt: Date; $ne: null };
+  $and?: Array<Record<string, unknown>>;
 }
 
 interface CreateTaskBody {
@@ -44,6 +46,9 @@ interface TaskActivityEntry {
   newValue: string | null;
 }
 
+const VALID_SORT_FIELDS = ['createdAt', 'priority', 'dueDate'] as const;
+const VALID_SORT_ORDERS = ['asc', 'desc'] as const;
+
 function isProjectMember(project: ProjectDocument, userId: string): boolean {
   return project.members.some((m) => m.userId.toString() === userId);
 }
@@ -56,15 +61,55 @@ function isTaskPriority(value: unknown): value is TaskPriority {
   return typeof value === 'string' && (TASK_PRIORITIES as readonly string[]).includes(value);
 }
 
-/** Parse and validate an optional dueDate input; returns undefined when invalid. */
+/** Validate that YYYY-MM-DD represents a real calendar date without JS Date overflow (e.g. Feb 31). */
+function isValidCalendarYmd(year: number, month: number, day: number): boolean {
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  );
+}
+
+/** Parse and validate an optional ISO/date string or Date; returns undefined when invalid. */
 function parseDueDate(value: unknown): Date | null | undefined {
   if (value === null || value === '') {
     return null;
   }
-  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? undefined : value;
+  }
+  if (typeof value !== 'string') {
     return undefined;
   }
-  const parsed = new Date(value);
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (ymdMatch) {
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    if (!isValidCalendarYmd(year, month, day)) {
+      return undefined;
+    }
+    return new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999));
+  }
+
+  const isoPrefixMatch = /^(\d{4})-(\d{2})-(\d{2})T/.exec(trimmed);
+  if (isoPrefixMatch) {
+    const year = Number(isoPrefixMatch[1]);
+    const month = Number(isoPrefixMatch[2]);
+    const day = Number(isoPrefixMatch[3]);
+    if (!isValidCalendarYmd(year, month, day)) {
+      return undefined;
+    }
+  }
+
+  const parsed = new Date(trimmed);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
 
@@ -97,7 +142,7 @@ function resolveAssigneeUpdate(
   return { ok: true, value: new mongoose.Types.ObjectId(assigneeId) };
 }
 
-/** List tasks with search, combined filters, UTC overdue detection, priority ranking, and pagination. */
+/** List tasks with search, combined filters, UTC overdue detection, priority/dueDate sorting, and pagination. */
 export async function listTasks(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     if (!req.project) {
@@ -113,14 +158,21 @@ export async function listTasks(req: Request, res: Response, next: NextFunction)
       overdue,
       sortBy = 'createdAt',
       sortOrder = 'desc',
-      page = '1',
-      limit = '10',
+      page,
+      limit,
     } = req.query;
 
     const filter: TaskFilter = { projectId: req.project._id };
 
     if (typeof search === 'string' && search.trim()) {
-      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const trimmedSearch = search.trim();
+      if (trimmedSearch.length > 200) {
+        res.status(400).json({
+          error: { code: 'VALIDATION_ERROR', message: 'Search query max 200 characters' },
+        });
+        return;
+      }
+      const escaped = trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.title = { $regex: escaped, $options: 'i' };
     }
 
@@ -154,24 +206,57 @@ export async function listTasks(req: Request, res: Response, next: NextFunction)
     }
 
     // Overdue = dueDate has passed in UTC AND status is not Done
-    if (overdue === 'true') {
-      filter.dueDate = { $lt: new Date(), $ne: null };
-      filter.status = filter.status
-        ? { ...filter.status, $ne: 'Done' }
-        : { $ne: 'Done' };
+    if (overdue !== undefined && overdue !== '') {
+      if (overdue !== 'true' && overdue !== 'false') {
+        res.status(400).json({
+          error: { code: 'VALIDATION_ERROR', message: 'Overdue filter must be true or false' },
+        });
+        return;
+      }
+      const nowUtc = new Date();
+      if (overdue === 'true') {
+        filter.dueDate = { $lt: nowUtc, $ne: null };
+        filter.status = filter.status ? { ...filter.status, $ne: 'Done' } : { $ne: 'Done' };
+      } else {
+        filter.$and = [
+          {
+            $or: [{ dueDate: null }, { dueDate: { $gte: nowUtc } }, { status: 'Done' }],
+          },
+        ];
+      }
     }
 
-    const pageStr = typeof page === 'string' ? page : '1';
-    const limitStr = typeof limit === 'string' ? limit : '10';
-    const pageNum = Math.max(1, parseInt(pageStr, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limitStr, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
-    const dir: 1 | -1 = sortOrder === 'asc' ? 1 : -1;
+    const sortByStr = typeof sortBy === 'string' && sortBy.trim() ? sortBy.trim() : 'createdAt';
+    if (!(VALID_SORT_FIELDS as readonly string[]).includes(sortByStr)) {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid sortBy field' },
+      });
+      return;
+    }
+
+    const sortOrderStr = typeof sortOrder === 'string' && sortOrder.trim() ? sortOrder.trim() : 'desc';
+    if (!(VALID_SORT_ORDERS as readonly string[]).includes(sortOrderStr)) {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid sortOrder value' },
+      });
+      return;
+    }
+
+    const parsedPagination = parsePaginationQuery(page, limit, 10, 100);
+    if (!parsedPagination.ok) {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: parsedPagination.message },
+      });
+      return;
+    }
+
+    const { page: pageNum, limit: limitNum, skip } = parsedPagination;
+    const dir: 1 | -1 = sortOrderStr === 'asc' ? 1 : -1;
 
     let tasks: unknown[];
     let total: number;
 
-    if (sortBy === 'priority') {
+    if (sortByStr === 'priority') {
       const pipeline: PipelineStage[] = [
         { $match: filter },
         {
@@ -189,7 +274,31 @@ export async function listTasks(req: Request, res: Response, next: NextFunction)
             },
           },
         },
-        { $sort: { priorityRank: dir, createdAt: -1 } },
+        { $sort: { priorityRank: dir, createdAt: -1, _id: -1 } },
+        { $skip: skip },
+        { $limit: limitNum },
+      ];
+
+      const [aggTasks, count] = await Promise.all([
+        Task.aggregate(pipeline),
+        Task.countDocuments(filter),
+      ]);
+
+      tasks = await Task.populate(aggTasks, [
+        { path: 'assigneeId', select: 'name email' },
+        { path: 'createdBy', select: 'name email' },
+      ]);
+      total = count;
+    } else if (sortByStr === 'dueDate') {
+      // Push undated (dueDate: null) tasks last regardless of asc/desc ordering.
+      const pipeline: PipelineStage[] = [
+        { $match: filter },
+        {
+          $addFields: {
+            dueDateNullRank: { $cond: [{ $ne: ['$dueDate', null] }, 0, 1] },
+          },
+        },
+        { $sort: { dueDateNullRank: 1, dueDate: dir, createdAt: -1, _id: -1 } },
         { $skip: skip },
         { $limit: limitNum },
       ];
@@ -205,10 +314,9 @@ export async function listTasks(req: Request, res: Response, next: NextFunction)
       ]);
       total = count;
     } else {
-      const sortField = sortBy === 'dueDate' ? 'dueDate' : 'createdAt';
       const [found, count] = await Promise.all([
         Task.find(filter)
-          .sort({ [sortField]: dir })
+          .sort({ createdAt: dir, _id: dir })
           .skip(skip)
           .limit(limitNum)
           .populate('assigneeId', 'name email')
@@ -263,50 +371,52 @@ export async function getTask(req: Request, res: Response, next: NextFunction): 
 
 /** Create a task and record a TASK_CREATED activity log in a transaction. */
 export async function createTask(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!req.user || !req.project) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+    return;
+  }
+
+  const body = (req.body ?? {}) as CreateTaskBody;
+  const {
+    title,
+    description: rawDescription,
+    status = 'Backlog',
+    priority = 'Medium',
+    assigneeId = null,
+    dueDate = null,
+  } = body;
+  const description = rawDescription === undefined || rawDescription === null ? '' : rawDescription;
+
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 150) {
+    res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Title is required (max 150 chars)' } });
+    return;
+  }
+  if (typeof description !== 'string' || description.trim().length > 5000) {
+    res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Description max 5000 chars' } });
+    return;
+  }
+  if (!isTaskStatus(status)) {
+    res.status(400).json({ error: { code: 'INVALID_STATUS', message: 'Invalid task status' } });
+    return;
+  }
+  if (!isTaskPriority(priority)) {
+    res.status(400).json({ error: { code: 'INVALID_PRIORITY', message: 'Invalid task priority' } });
+    return;
+  }
+
+  const assigneeResult = resolveAssigneeUpdate(assigneeId, req.project, req.projectRole, res);
+  if (!assigneeResult.ok) {
+    return;
+  }
+
+  const parsedDueDate = parseDueDate(dueDate);
+  if (parsedDueDate === undefined) {
+    res.status(400).json({ error: { code: 'INVALID_DATE', message: 'Invalid dueDate format' } });
+    return;
+  }
+
   const session = await mongoose.startSession();
   try {
-    if (!req.user || !req.project) {
-      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
-      return;
-    }
-
-    const {
-      title,
-      description = '',
-      status = 'Backlog',
-      priority = 'Medium',
-      assigneeId = null,
-      dueDate = null,
-    } = (req.body ?? {}) as CreateTaskBody;
-
-    if (typeof title !== 'string' || !title.trim() || title.trim().length > 150) {
-      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Title is required (max 150 chars)' } });
-      return;
-    }
-    if (typeof description !== 'string' || description.length > 5000) {
-      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Description max 5000 chars' } });
-      return;
-    }
-    if (!isTaskStatus(status)) {
-      res.status(400).json({ error: { code: 'INVALID_STATUS', message: 'Invalid task status' } });
-      return;
-    }
-    if (!isTaskPriority(priority)) {
-      res.status(400).json({ error: { code: 'INVALID_PRIORITY', message: 'Invalid task priority' } });
-      return;
-    }
-
-    const assigneeResult = resolveAssigneeUpdate(assigneeId, req.project, req.projectRole, res);
-    if (!assigneeResult.ok) {
-      return;
-    }
-
-    const parsedDueDate = parseDueDate(dueDate);
-    if (parsedDueDate === undefined) {
-      res.status(400).json({ error: { code: 'INVALID_DATE', message: 'Invalid dueDate format' } });
-      return;
-    }
-
     const projectId = req.project._id;
     const actorId = req.user.id;
     let createdTask: TaskDocument | undefined;
@@ -364,104 +474,126 @@ export async function createTask(req: Request, res: Response, next: NextFunction
 
 /** Update a task with RBAC, optimistic concurrency version check, and activity logging. */
 export async function updateTask(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!req.user || !req.project) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+    return;
+  }
+
+  const { taskId } = req.params;
+  if (typeof taskId !== 'string' || !mongoose.isValidObjectId(taskId)) {
+    res.status(400).json({ error: { code: 'INVALID_ID', message: 'Invalid task ID' } });
+    return;
+  }
+
+  const { version, title, description: rawDescription, status, priority, assigneeId, dueDate } =
+    (req.body ?? {}) as UpdateTaskBody;
+
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) {
+    res.status(400).json({
+      error: { code: 'VERSION_REQUIRED', message: 'Valid non-negative task version number is required' },
+    });
+    return;
+  }
+
+  const hasAnyUpdate =
+    title !== undefined ||
+    rawDescription !== undefined ||
+    status !== undefined ||
+    priority !== undefined ||
+    assigneeId !== undefined ||
+    dueDate !== undefined;
+
+  if (!hasAnyUpdate) {
+    res.status(400).json({
+      error: { code: 'VALIDATION_ERROR', message: 'At least one task field must be provided' },
+    });
+    return;
+  }
+
+  const existing = await Task.findOne({ _id: taskId, projectId: req.project._id });
+  if (!existing) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Task not found' } });
+    return;
+  }
+
+  const isOwner = req.projectRole === 'owner';
+  const isCreator = existing.createdBy.toString() === req.user.id;
+  const isEditingCoreFields =
+    title !== undefined || rawDescription !== undefined || priority !== undefined || dueDate !== undefined;
+
+  if (isEditingCoreFields && !isOwner && !isCreator) {
+    res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Members can only edit tasks they created' },
+    });
+    return;
+  }
+
+  const isClearingExistingAssignee =
+    (assigneeId === null || assigneeId === '') && existing.assigneeId !== null;
+  const isSettingAssignee = assigneeId !== undefined && assigneeId !== null && assigneeId !== '';
+  if (!isOwner && (isSettingAssignee || isClearingExistingAssignee)) {
+    res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Only the project owner can assign or reassign tasks' },
+    });
+    return;
+  }
+
+  const updates: Partial<Pick<ITask, 'title' | 'description' | 'status' | 'priority' | 'assigneeId' | 'dueDate'>> = {};
+
+  if (title !== undefined) {
+    if (typeof title !== 'string' || !title.trim() || title.trim().length > 150) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Title is required (max 150 chars)' } });
+      return;
+    }
+    updates.title = title.trim();
+  }
+  if (rawDescription !== undefined) {
+    const normalizedDesc = rawDescription === null ? '' : rawDescription;
+    if (typeof normalizedDesc !== 'string' || normalizedDesc.trim().length > 5000) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Description max 5000 chars' } });
+      return;
+    }
+    updates.description = normalizedDesc.trim();
+  }
+  if (status !== undefined) {
+    if (!isTaskStatus(status)) {
+      res.status(400).json({ error: { code: 'INVALID_STATUS', message: 'Invalid task status' } });
+      return;
+    }
+    updates.status = status;
+  }
+  if (priority !== undefined) {
+    if (!isTaskPriority(priority)) {
+      res.status(400).json({ error: { code: 'INVALID_PRIORITY', message: 'Invalid task priority' } });
+      return;
+    }
+    updates.priority = priority;
+  }
+  if (assigneeId !== undefined) {
+    const assigneeResult = resolveAssigneeUpdate(assigneeId, req.project, req.projectRole, res);
+    if (!assigneeResult.ok) {
+      return;
+    }
+    updates.assigneeId = assigneeResult.value;
+  }
+  if (dueDate !== undefined) {
+    const parsedDueDate = parseDueDate(dueDate);
+    if (parsedDueDate === undefined) {
+      res.status(400).json({ error: { code: 'INVALID_DATE', message: 'Invalid dueDate format' } });
+      return;
+    }
+    updates.dueDate = parsedDueDate;
+  }
+
+  if (existing.version !== version) {
+    res.status(409).json({
+      error: { code: 'CONFLICT', message: 'Task was updated by another user. Please reload the latest version.' },
+    });
+    return;
+  }
+
   const session = await mongoose.startSession();
   try {
-    if (!req.user || !req.project) {
-      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
-      return;
-    }
-
-    const { taskId } = req.params;
-    if (typeof taskId !== 'string' || !mongoose.isValidObjectId(taskId)) {
-      res.status(400).json({ error: { code: 'INVALID_ID', message: 'Invalid task ID' } });
-      return;
-    }
-
-    const { version, title, description, status, priority, assigneeId, dueDate } = (req.body ?? {}) as UpdateTaskBody;
-
-    if (typeof version !== 'number' || !Number.isInteger(version)) {
-      res.status(400).json({ error: { code: 'VERSION_REQUIRED', message: 'Task version number is required' } });
-      return;
-    }
-
-    const existing = await Task.findOne({ _id: taskId, projectId: req.project._id });
-    if (!existing) {
-      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Task not found' } });
-      return;
-    }
-
-    const isOwner = req.projectRole === 'owner';
-    const isCreator = existing.createdBy.toString() === req.user.id;
-    const isEditingCoreFields =
-      title !== undefined || description !== undefined || priority !== undefined || dueDate !== undefined;
-
-    if (isEditingCoreFields && !isOwner && !isCreator) {
-      res.status(403).json({
-        error: { code: 'FORBIDDEN', message: 'Members can only edit tasks they created' },
-      });
-      return;
-    }
-
-    if (assigneeId !== undefined && !isOwner) {
-      res.status(403).json({
-        error: { code: 'FORBIDDEN', message: 'Only the project owner can assign or reassign tasks' },
-      });
-      return;
-    }
-
-    if (existing.version !== version) {
-      res.status(409).json({
-        error: { code: 'CONFLICT', message: 'Task was updated by another user. Please reload the latest version.' },
-      });
-      return;
-    }
-
-    const updates: Partial<Pick<ITask, 'title' | 'description' | 'status' | 'priority' | 'assigneeId' | 'dueDate'>> = {};
-
-    if (title !== undefined) {
-      if (typeof title !== 'string' || !title.trim() || title.trim().length > 150) {
-        res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Title is required (max 150 chars)' } });
-        return;
-      }
-      updates.title = title.trim();
-    }
-    if (description !== undefined) {
-      if (typeof description !== 'string' || description.length > 5000) {
-        res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Description max 5000 chars' } });
-        return;
-      }
-      updates.description = description.trim();
-    }
-    if (status !== undefined) {
-      if (!isTaskStatus(status)) {
-        res.status(400).json({ error: { code: 'INVALID_STATUS', message: 'Invalid task status' } });
-        return;
-      }
-      updates.status = status;
-    }
-    if (priority !== undefined) {
-      if (!isTaskPriority(priority)) {
-        res.status(400).json({ error: { code: 'INVALID_PRIORITY', message: 'Invalid task priority' } });
-        return;
-      }
-      updates.priority = priority;
-    }
-    if (assigneeId !== undefined) {
-      const assigneeResult = resolveAssigneeUpdate(assigneeId, req.project, req.projectRole, res);
-      if (!assigneeResult.ok) {
-        return;
-      }
-      updates.assigneeId = assigneeResult.value;
-    }
-    if (dueDate !== undefined) {
-      const parsedDueDate = parseDueDate(dueDate);
-      if (parsedDueDate === undefined) {
-        res.status(400).json({ error: { code: 'INVALID_DATE', message: 'Invalid dueDate format' } });
-        return;
-      }
-      updates.dueDate = parsedDueDate;
-    }
-
     const projectId = req.project._id;
     const actorId = req.user.id;
     let updatedTask: TaskDocument | null = null;
@@ -513,7 +645,7 @@ export async function updateTask(req: Request, res: Response, next: NextFunction
       }
 
       if (logs.length > 0) {
-        await ActivityLog.create(logs, { session });
+        await ActivityLog.create(logs, { session, ordered: true });
       }
     });
 
@@ -540,39 +672,45 @@ export async function updateTask(req: Request, res: Response, next: NextFunction
 
 /** Delete a task (owner or creator) and cascade-delete comments inside a transaction. */
 export async function deleteTask(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!req.user || !req.project) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+    return;
+  }
+
+  const { taskId } = req.params;
+  if (typeof taskId !== 'string' || !mongoose.isValidObjectId(taskId)) {
+    res.status(400).json({ error: { code: 'INVALID_ID', message: 'Invalid task ID' } });
+    return;
+  }
+
+  const existing = await Task.findOne({ _id: taskId, projectId: req.project._id });
+  if (!existing) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Task not found' } });
+    return;
+  }
+
+  const isOwner = req.projectRole === 'owner';
+  const isCreator = existing.createdBy.toString() === req.user.id;
+  if (!isOwner && !isCreator) {
+    res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Members can only delete tasks they created' },
+    });
+    return;
+  }
+
   const session = await mongoose.startSession();
   try {
-    if (!req.user || !req.project) {
-      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
-      return;
-    }
-
-    const { taskId } = req.params;
-    if (typeof taskId !== 'string' || !mongoose.isValidObjectId(taskId)) {
-      res.status(400).json({ error: { code: 'INVALID_ID', message: 'Invalid task ID' } });
-      return;
-    }
-
-    const existing = await Task.findOne({ _id: taskId, projectId: req.project._id });
-    if (!existing) {
-      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Task not found' } });
-      return;
-    }
-
-    const isOwner = req.projectRole === 'owner';
-    const isCreator = existing.createdBy.toString() === req.user.id;
-    if (!isOwner && !isCreator) {
-      res.status(403).json({
-        error: { code: 'FORBIDDEN', message: 'Members can only delete tasks they created' },
-      });
-      return;
-    }
-
     const projectId = req.project._id;
     const actorId = req.user.id;
+    let notFound = false;
 
     await session.withTransaction(async () => {
-      await Task.deleteOne({ _id: existing._id, projectId }, { session });
+      const delRes = await Task.deleteOne({ _id: existing._id, projectId }, { session });
+      if (delRes.deletedCount === 0) {
+        notFound = true;
+        return;
+      }
+
       await Comment.deleteMany({ taskId: existing._id }, { session });
 
       await ActivityLog.create(
@@ -589,6 +727,11 @@ export async function deleteTask(req: Request, res: Response, next: NextFunction
         { session }
       );
     });
+
+    if (notFound) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Task not found' } });
+      return;
+    }
 
     res.status(200).json({ message: 'Task deleted' });
   } catch (err) {

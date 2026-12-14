@@ -1,13 +1,17 @@
 import mongoose, { Schema, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { createCleanSchemaOptions } from './schemaOptions.js';
 
 const commentSchema = new Schema(
   {
-    taskId: { type: Schema.Types.ObjectId, ref: 'Task', required: true, index: true },
+    taskId: { type: Schema.Types.ObjectId, ref: 'Task', required: true },
     projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
     authorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     body: { type: String, required: true, trim: true, maxlength: 2000 },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    ...createCleanSchemaOptions(),
+  }
 );
 
 commentSchema.index({ taskId: 1, createdAt: 1 });

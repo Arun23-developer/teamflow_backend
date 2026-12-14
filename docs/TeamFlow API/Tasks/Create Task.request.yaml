@@ -1,0 +1,27 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/tasks"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "title": "Implement API documentation",
+      "description": "Add OpenAPI 3.0 specification and Postman collection.",
+      "status": "To Do",
+      "priority": "High",
+      "dueDate": "2026-12-31T23:59:59.000Z"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Create task returns 201 and version 0', () => {
+        pm.response.to.have.status(201);
+        const data = pm.response.json();
+        pm.expect(data.task && data.task._id).to.be.a('string');
+        pm.collectionVariables.set('taskId', data.task._id);
+        pm.collectionVariables.set('taskVersion', String(data.task.version ?? 0));
+      });
+    language: text/javascript
+order: 1000

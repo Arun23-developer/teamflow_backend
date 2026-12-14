@@ -76,7 +76,7 @@ function formatProjectMembers(project: ProjectDocument) {
       };
     }
     return {
-      id: String(userRef),
+      id: userRef ? String(userRef) : '',
       role: member.role,
       name: 'Unknown user',
       email: '',
@@ -221,20 +221,31 @@ router.delete(
   requireProjectMember,
   requireProjectOwner,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    if (!req.project) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Project not found' } });
+      return;
+    }
+
     const session = await mongoose.startSession();
     try {
-      if (!req.project) {
-        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Project not found' } });
-        return;
-      }
-
       const projectId = req.project._id;
+      let notFound = false;
+
       await session.withTransaction(async () => {
+        const delRes = await Project.deleteOne({ _id: projectId }, { session });
+        if (delRes.deletedCount === 0) {
+          notFound = true;
+          return;
+        }
         await Comment.deleteMany({ projectId }, { session });
         await ActivityLog.deleteMany({ projectId }, { session });
         await Task.deleteMany({ projectId }, { session });
-        await Project.deleteOne({ _id: projectId }, { session });
       });
+
+      if (notFound) {
+        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Project not found' } });
+        return;
+      }
 
       res.status(200).json({ message: 'Project deleted' });
     } catch (err) {
@@ -270,24 +281,24 @@ router.post(
   requireProjectMember,
   requireProjectOwner,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    if (!req.user || !req.project) {
+      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+      return;
+    }
+
+    const parsed = addMemberSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Valid email is required',
+        },
+      });
+      return;
+    }
+
     const session = await mongoose.startSession();
     try {
-      if (!req.user || !req.project) {
-        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
-        return;
-      }
-
-      const parsed = addMemberSchema.safeParse(req.body ?? {});
-      if (!parsed.success) {
-        res.status(400).json({
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: parsed.error.issues[0]?.message ?? 'Valid email is required',
-          },
-        });
-        return;
-      }
-
       const targetUser = await User.findOne({ email: parsed.data.email });
       if (!targetUser) {
         res.status(404).json({ error: { code: 'USER_NOT_FOUND', message: 'No registered user found with that email' } });
@@ -324,7 +335,11 @@ router.post(
               projectId,
               actorId,
               action: 'MEMBER_ADDED',
-              newValue: { userId: targetUser._id, email: targetUser.email, name: targetUser.name },
+              newValue: {
+                userId: targetUser._id.toString(),
+                email: targetUser.email,
+                name: targetUser.name,
+              },
             },
           ],
           { session }
@@ -355,66 +370,90 @@ router.delete(
   requireProjectMember,
   requireProjectOwner,
   async (req: Request<{ projectId: string; memberId: string }>, res: Response, next: NextFunction): Promise<void> => {
+    if (!req.user || !req.project) {
+      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+      return;
+    }
+
+    const { memberId } = req.params;
+    if (!mongoose.isValidObjectId(memberId)) {
+      res.status(400).json({ error: { code: 'INVALID_ID', message: 'Invalid member ID' } });
+      return;
+    }
+
+    const existingMember = req.project.members.find((m) => m.userId.toString() === memberId);
+    if (req.project.ownerId.toString() === memberId || existingMember?.role === 'owner') {
+      res.status(400).json({ error: { code: 'CANNOT_REMOVE_OWNER', message: 'Project owner cannot be removed' } });
+      return;
+    }
+
+    if (!existingMember) {
+      res.status(404).json({ error: { code: 'MEMBER_NOT_FOUND', message: 'User is not a member of this project' } });
+      return;
+    }
+
     const session = await mongoose.startSession();
     try {
-      if (!req.user || !req.project) {
-        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
-        return;
-      }
-
-      const { memberId } = req.params;
-      if (!mongoose.isValidObjectId(memberId)) {
-        res.status(400).json({ error: { code: 'INVALID_ID', message: 'Invalid member ID' } });
-        return;
-      }
-
-      const existingMember = req.project.members.find((m) => m.userId.toString() === memberId);
-      if (req.project.ownerId.toString() === memberId || existingMember?.role === 'owner') {
-        res.status(400).json({ error: { code: 'CANNOT_REMOVE_OWNER', message: 'Project owner cannot be removed' } });
-        return;
-      }
-
-      if (!existingMember) {
-        res.status(404).json({ error: { code: 'MEMBER_NOT_FOUND', message: 'User is not a member of this project' } });
-        return;
-      }
-
       const removedUser = await User.findById(memberId).select('name email');
       const projectId = req.project._id;
       const actorId = req.user.id;
+      let notFound = false;
 
       await session.withTransaction(async () => {
-        // 1) Remove member from project
-        await Project.updateOne(
-          { _id: projectId },
+        // 1) Remove member atomically (guarding against concurrent double-remove)
+        const pullRes = await Project.updateOne(
+          { _id: projectId, 'members.userId': memberId },
           { $pull: { members: { userId: memberId } } },
           { session }
         );
 
-        // 2) Clear their task assignments inside this project
-        await Task.updateMany(
-          { projectId, assigneeId: memberId },
-          { $set: { assigneeId: null } },
-          { session }
-        );
+        if (pullRes.modifiedCount === 0) {
+          notFound = true;
+          return;
+        }
 
-        // 3) Record MEMBER_REMOVED activity entry
-        await ActivityLog.create(
-          [
-            {
-              projectId,
-              actorId,
-              action: 'MEMBER_REMOVED',
-              previousValue: {
-                userId: memberId,
-                name: removedUser?.name || 'Unknown',
-                email: removedUser?.email || '',
-              },
-            },
-          ],
-          { session }
-        );
+        const affectedTasks = await Task.find({ projectId, assigneeId: memberId }, '_id title', {
+          session,
+        });
+
+        // 2) Clear their task assignments inside this project and bump version to invalidate stale edits
+        if (affectedTasks.length > 0) {
+          await Task.updateMany(
+            { projectId, assigneeId: memberId },
+            { $set: { assigneeId: null }, $inc: { version: 1 } },
+            { session }
+          );
+        }
+
+        // 3) Record ASSIGNEE_CHANGED + MEMBER_REMOVED activity entries atomically
+        const logs: Array<Record<string, unknown>> = affectedTasks.map((task) => ({
+          projectId,
+          actorId,
+          action: 'ASSIGNEE_CHANGED',
+          taskId: task._id,
+          taskTitleSnapshot: task.title,
+          previousValue: memberId,
+          newValue: null,
+        }));
+
+        logs.push({
+          projectId,
+          actorId,
+          action: 'MEMBER_REMOVED',
+          previousValue: {
+            userId: memberId,
+            name: removedUser?.name || 'Unknown',
+            email: removedUser?.email || '',
+          },
+        });
+
+        await ActivityLog.create(logs, { session, ordered: true });
       });
+
+      if (notFound) {
+        res.status(404).json({ error: { code: 'MEMBER_NOT_FOUND', message: 'User is not a member of this project' } });
+        return;
+      }
 
       res.status(200).json({ message: 'Member removed and task assignments cleared' });
     } catch (err) {

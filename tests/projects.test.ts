@@ -172,7 +172,7 @@ function hydrateActivity(doc: StoredActivity) {
     projectId: doc.projectId,
     actorId: userPublic(doc.actorId),
     action: doc.action,
-    taskId: task ? { _id: task._id, title: task.title, status: task.status } : doc.taskId,
+    taskId: task ? { _id: task._id, title: task.title, status: task.status } : null,
     taskTitleSnapshot: doc.taskTitleSnapshot,
     previousValue: doc.previousValue,
     newValue: doc.newValue,
@@ -199,6 +199,7 @@ function makeChain<T>(compute: () => T) {
       return chain;
     },
     select: () => chain,
+    session: () => chain,
     populate(path: string | Array<{ path: string }>) {
       if (Array.isArray(path)) {
         pendingPopulate.push(...path.map((p) => p.path));
@@ -217,8 +218,11 @@ function makeChain<T>(compute: () => T) {
               for (const [field, dir] of entries) {
                 const av = (a as Record<string, unknown>)[field];
                 const bv = (b as Record<string, unknown>)[field];
-                const an = av instanceof Date ? av.getTime() : av == null ? Number.MAX_SAFE_INTEGER : Number(av);
-                const bn = bv instanceof Date ? bv.getTime() : bv == null ? Number.MAX_SAFE_INTEGER : Number(bv);
+                if (av == null && bv == null) continue;
+                if (av == null) return 1;
+                if (bv == null) return -1;
+                const an = av instanceof Date ? av.getTime() : Number(av);
+                const bn = bv instanceof Date ? bv.getTime() : Number(bv);
                 if (an !== bn) return (an - bn) * dir;
               }
               return 0;
@@ -330,7 +334,7 @@ vi.mock('../src/models/Project.js', () => {
       });
     },
     async updateOne(
-      filter: { _id: unknown; 'members.userId'?: { $ne?: unknown } },
+      filter: { _id: unknown; 'members.userId'?: unknown },
       update: {
         $push?: { members?: { userId: mongoose.Types.ObjectId; role: 'owner' | 'member' } };
         $pull?: { members?: { userId: string } };
@@ -338,9 +342,18 @@ vi.mock('../src/models/Project.js', () => {
     ) {
       const p = stores.projects.get(String(filter._id));
       if (!p) return { modifiedCount: 0 };
-      if (filter['members.userId']?.$ne) {
-        const excluded = filter['members.userId'].$ne;
+      const memberFilter = filter['members.userId'];
+      if (
+        memberFilter &&
+        typeof memberFilter === 'object' &&
+        '$ne' in memberFilter
+      ) {
+        const excluded = (memberFilter as { $ne?: unknown }).$ne;
         if (p.members.some((m) => idEq(m.userId, excluded))) {
+          return { modifiedCount: 0 };
+        }
+      } else if (memberFilter !== undefined) {
+        if (!p.members.some((m) => idEq(m.userId, memberFilter))) {
           return { modifiedCount: 0 };
         }
       }
@@ -358,8 +371,8 @@ vi.mock('../src/models/Project.js', () => {
       return { modifiedCount: 1 };
     },
     async deleteOne(filter: { _id: unknown }) {
-      stores.projects.delete(String(filter._id));
-      return { deletedCount: 1 };
+      const existed = stores.projects.delete(String(filter._id));
+      return { deletedCount: existed ? 1 : 0 };
     },
   };
   return { Project: ProjectModel, default: ProjectModel };
@@ -373,15 +386,37 @@ function matchesTaskFilter(t: StoredTask, filter: Record<string, unknown>): bool
     const regex = new RegExp(titleFilter.$regex, titleFilter.$options ?? '');
     if (!regex.test(t.title)) return false;
   }
-  const statusFilter = filter.status as { $in?: string[]; $ne?: string } | undefined;
-  if (statusFilter?.$in && !statusFilter.$in.includes(t.status)) return false;
-  if (statusFilter?.$ne && t.status === statusFilter.$ne) return false;
+  const statusFilter = filter.status;
+  if (typeof statusFilter === 'string') {
+    if (t.status !== statusFilter) return false;
+  } else if (statusFilter && typeof statusFilter === 'object') {
+    const sf = statusFilter as { $in?: string[]; $ne?: string };
+    if (sf.$in && !sf.$in.includes(t.status)) return false;
+    if (sf.$ne && t.status === sf.$ne) return false;
+  }
   const priorityFilter = filter.priority as { $in?: string[] } | undefined;
   if (priorityFilter?.$in && !priorityFilter.$in.includes(t.priority)) return false;
-  const dueFilter = filter.dueDate as { $lt?: Date; $ne?: null } | undefined;
-  if (dueFilter) {
-    if (dueFilter.$ne === null && t.dueDate === null) return false;
-    if (dueFilter.$lt && (!(t.dueDate instanceof Date) || t.dueDate >= dueFilter.$lt)) return false;
+  if ('dueDate' in filter) {
+    const df = filter.dueDate;
+    if (df === null) {
+      if (t.dueDate !== null) return false;
+    } else if (df && typeof df === 'object') {
+      const dueObj = df as { $lt?: Date; $gte?: Date; $ne?: null };
+      if (dueObj.$ne === null && t.dueDate === null) return false;
+      if (dueObj.$lt && (!(t.dueDate instanceof Date) || t.dueDate >= dueObj.$lt)) return false;
+      if (dueObj.$gte && (!(t.dueDate instanceof Date) || t.dueDate < dueObj.$gte)) return false;
+    }
+  }
+  if (Array.isArray(filter.$and)) {
+    for (const sub of filter.$and as Array<Record<string, unknown>>) {
+      if (!matchesTaskFilter(t, sub)) return false;
+    }
+  }
+  if (Array.isArray(filter.$or)) {
+    const anyMatch = (filter.$or as Array<Record<string, unknown>>).some((sub) =>
+      matchesTaskFilter(t, sub)
+    );
+    if (!anyMatch) return false;
   }
   return true;
 }
@@ -421,15 +456,31 @@ vi.mock('../src/models/Task.js', async (importOriginal) => {
     async aggregate(pipeline: Array<Record<string, unknown>>) {
       const matchStage = (pipeline[0]?.$match as Record<string, unknown> | undefined) ?? {};
       const sortStage = pipeline.find((s) => '$sort' in s)?.$sort as
-        | { priorityRank?: 1 | -1 }
+        | { priorityRank?: 1 | -1; dueDateNullRank?: 1; dueDate?: 1 | -1 }
         | undefined;
       if (sortStage) {
         const skipVal = Number(pipeline.find((s) => '$skip' in s)?.$skip ?? 0);
         const limitVal = Number(pipeline.find((s) => '$limit' in s)?.$limit ?? 20);
-        const dir = sortStage.priorityRank ?? -1;
         const matched = Array.from(stores.tasks.values())
           .filter((t) => matchesTaskFilter(t, matchStage))
-          .sort((a, b) => ((PRIORITY_RANK[a.priority] ?? 0) - (PRIORITY_RANK[b.priority] ?? 0)) * dir)
+          .sort((a, b) => {
+            if (sortStage.priorityRank !== undefined) {
+              const pDiff =
+                ((PRIORITY_RANK[a.priority] ?? 0) - (PRIORITY_RANK[b.priority] ?? 0)) *
+                sortStage.priorityRank;
+              if (pDiff !== 0) return pDiff;
+            }
+            if (sortStage.dueDateNullRank !== undefined && sortStage.dueDate !== undefined) {
+              const aNullRank = a.dueDate instanceof Date ? 0 : 1;
+              const bNullRank = b.dueDate instanceof Date ? 0 : 1;
+              if (aNullRank !== bNullRank) return aNullRank - bNullRank;
+              if (a.dueDate instanceof Date && b.dueDate instanceof Date) {
+                const dDiff = (a.dueDate.getTime() - b.dueDate.getTime()) * sortStage.dueDate;
+                if (dDiff !== 0) return dDiff;
+              }
+            }
+            return b.createdAt.getTime() - a.createdAt.getTime();
+          })
           .slice(skipVal, skipVal + limitVal)
           .map(hydrateTask);
         return matched;
@@ -574,20 +625,25 @@ vi.mock('../src/models/Task.js', async (importOriginal) => {
     },
     async updateMany(
       filter: { projectId: unknown; assigneeId?: unknown },
-      update: { $set?: { assigneeId?: null } }
+      update: { $set?: { assigneeId?: null }; $inc?: { version?: number } }
     ) {
+      let modifiedCount = 0;
       for (const t of stores.tasks.values()) {
         if (idEq(t.projectId, filter.projectId) && idEq(t.assigneeId, filter.assigneeId)) {
           if (update.$set && 'assigneeId' in update.$set) {
             t.assigneeId = null;
           }
+          if (update.$inc?.version) {
+            t.version += update.$inc.version;
+          }
+          modifiedCount += 1;
         }
       }
-      return { modifiedCount: 1 };
+      return { modifiedCount };
     },
     async deleteOne(filter: { _id: unknown }) {
-      stores.tasks.delete(String(filter._id));
-      return { deletedCount: 1 };
+      const existed = stores.tasks.delete(String(filter._id));
+      return { deletedCount: existed ? 1 : 0 };
     },
     async deleteMany(filter: { projectId: unknown }) {
       for (const [key, t] of stores.tasks.entries()) {
@@ -674,9 +730,12 @@ vi.mock('../src/models/ActivityLog.js', async (importOriginal) => {
           .map(hydrateActivity)
       );
     },
-    async countDocuments(filter: { projectId?: unknown }) {
+    async countDocuments(filter: { projectId?: unknown; action?: string; taskId?: unknown }) {
       return Array.from(stores.activities.values()).filter(
-        (a) => !filter.projectId || idEq(a.projectId, filter.projectId)
+        (a) =>
+          (!filter.projectId || idEq(a.projectId, filter.projectId)) &&
+          (!filter.action || a.action === filter.action) &&
+          (!filter.taskId || idEq(a.taskId, filter.taskId))
       ).length;
     },
     async create(docs: Array<Record<string, unknown>>) {
@@ -714,7 +773,11 @@ import { resetAuthRateLimiters } from '../src/routes/auth.routes.js';
 function cloneMap<V extends Record<string, unknown>>(source: Map<string, V>): Map<string, V> {
   const copy = new Map<string, V>();
   for (const [k, v] of source.entries()) {
-    copy.set(k, { ...v });
+    const cloned = { ...v } as Record<string, unknown>;
+    if (Array.isArray(cloned.members)) {
+      cloned.members = (cloned.members as Array<Record<string, unknown>>).map((m) => ({ ...m }));
+    }
+    copy.set(k, cloned as V);
   }
   return copy;
 }
@@ -1210,5 +1273,152 @@ describe('Projects & Team Permissions RBAC Suite', () => {
 
     const activityAfterRollback = await owner.agent.get(`/api/projects/${projectId}/activity`);
     expect(activityAfterRollback.body.activities).toHaveLength(4);
+  });
+
+  it('enforces comment delete RBAC, task delete cascade, member removal version bumps, overdue=false, null dueDate sort, and project delete cascade', async () => {
+    const owner = await registerAgent('Owner', 'owner2@teamflow.dev');
+    const member = await registerAgent('Member', 'member2@teamflow.dev');
+    const teammate = await registerAgent('Teammate', 'teammate2@teamflow.dev');
+
+    const projRes = await owner.agent.post('/api/projects').send({ name: 'Extended Edge Project' });
+    const projectId = projRes.body.project._id as string;
+
+    await owner.agent.post(`/api/projects/${projectId}/members`).send({ email: 'member2@teamflow.dev' });
+    await owner.agent.post(`/api/projects/${projectId}/members`).send({ email: 'teammate2@teamflow.dev' });
+
+    // Dashboard includes zero-task members cleanly
+    const initialDash = await owner.agent.get(`/api/projects/${projectId}/dashboard`);
+    expect(initialDash.status).toBe(200);
+    expect(initialDash.body.stats.byAssignee).toHaveLength(3);
+    expect(initialDash.body.stats.byAssignee.every((a: { total: number }) => a.total === 0)).toBe(true);
+
+    const pastDue = new Date(Date.now() - 86_400_000).toISOString();
+    const futureDue = new Date(Date.now() + 86_400_000).toISOString();
+
+    const unassignedTask = await member.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Member Unassigned Task',
+      status: 'Backlog',
+      dueDate: null,
+    });
+    expect(unassignedTask.status).toBe(201);
+
+    // Member updating their already-unassigned task with assigneeId: null succeeds
+    const memberSelfPatch = await member.agent
+      .patch(`/api/projects/${projectId}/tasks/${unassignedTask.body.task._id}`)
+      .send({ version: 0, title: 'Updated Unassigned Title', assigneeId: null });
+    expect(memberSelfPatch.status).toBe(200);
+    expect(memberSelfPatch.body.task.version).toBe(1);
+
+    // Reject impossible calendar date & negative version & empty update
+    expect(
+      (
+        await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+          title: 'Invalid Date',
+          dueDate: '2026-02-31',
+        })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await owner.agent
+          .patch(`/api/projects/${projectId}/tasks/${unassignedTask.body.task._id}`)
+          .send({ version: -1, status: 'To Do' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await owner.agent
+          .patch(`/api/projects/${projectId}/tasks/${unassignedTask.body.task._id}`)
+          .send({ version: 1 })
+      ).status
+    ).toBe(400);
+
+    // Create overdue and non-overdue dated tasks
+    await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Overdue Task',
+      status: 'To Do',
+      dueDate: pastDue,
+    });
+    const assignedTask = await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Future Assigned Task',
+      status: 'To Do',
+      dueDate: futureDue,
+      assigneeId: member.user.id,
+    });
+    const assignedTaskId = assignedTask.body.task._id as string;
+
+    // Sort dueDate asc puts dated tasks before undated (null) tasks
+    const dueAsc = await owner.agent.get(`/api/projects/${projectId}/tasks?sortBy=dueDate&sortOrder=asc`);
+    expect(dueAsc.status).toBe(200);
+    expect(dueAsc.body.tasks.map((t: { title: string }) => t.title)).toEqual([
+      'Overdue Task',
+      'Future Assigned Task',
+      'Updated Unassigned Title',
+    ]);
+
+    // overdue=false excludes past-due active tasks
+    const nonOverdue = await owner.agent.get(`/api/projects/${projectId}/tasks?overdue=false`);
+    expect(nonOverdue.status).toBe(200);
+    expect(nonOverdue.body.tasks.map((t: { title: string }) => t.title)).not.toContain('Overdue Task');
+
+    // Invalid query params return 400
+    expect((await owner.agent.get(`/api/projects/${projectId}/tasks?sortBy=bogus`)).status).toBe(400);
+    expect((await owner.agent.get(`/api/projects/${projectId}/tasks?overdue=maybe`)).status).toBe(400);
+    expect((await owner.agent.get(`/api/projects/${projectId}/tasks?limit=0`)).status).toBe(400);
+
+    // Member cannot unassign an already-assigned task
+    const memberUnassign = await member.agent
+      .patch(`/api/projects/${projectId}/tasks/${assignedTaskId}`)
+      .send({ version: 0, assigneeId: null });
+    expect(memberUnassign.status).toBe(403);
+
+    // Removing assigned member increments version + logs ASSIGNEE_CHANGED, and double-remove returns 404
+    const removeMemberRes = await owner.agent.delete(
+      `/api/projects/${projectId}/members/${member.user.id}`
+    );
+    expect(removeMemberRes.status).toBe(200);
+    const secondRemove = await owner.agent.delete(
+      `/api/projects/${projectId}/members/${member.user.id}`
+    );
+    expect(secondRemove.status).toBe(404);
+
+    // Stale version 0 on unassigned task now conflicts (version incremented to 1)
+    const staleAfterRemoval = await owner.agent
+      .patch(`/api/projects/${projectId}/tasks/${assignedTaskId}`)
+      .send({ version: 0, status: 'Done' });
+    expect(staleAfterRemoval.status).toBe(409);
+
+    // Comment delete RBAC: teammate creates comment; non-author/non-owner blocked; author deletes own
+    const commentRes = await teammate.agent
+      .post(`/api/tasks/${assignedTaskId}/comments`)
+      .send({ body: 'Teammate note' });
+    expect(commentRes.status).toBe(201);
+    const commentId = commentRes.body.comment._id as string;
+
+    const anotherMember = await registerAgent('Other', 'other2@teamflow.dev');
+    await owner.agent.post(`/api/projects/${projectId}/members`).send({ email: 'other2@teamflow.dev' });
+    expect(
+      (await anotherMember.agent.delete(`/api/tasks/${assignedTaskId}/comments/${commentId}`)).status
+    ).toBe(403);
+    expect(
+      (await teammate.agent.delete(`/api/tasks/${assignedTaskId}/comments/${commentId}`)).status
+    ).toBe(200);
+
+    // Task deletion cascades comments, nulls taskId in ActivityLog populate, and double-delete returns 404
+    await owner.agent.post(`/api/tasks/${assignedTaskId}/comments`).send({ body: 'Cascade me' });
+    expect((await owner.agent.delete(`/api/projects/${projectId}/tasks/${assignedTaskId}`)).status).toBe(200);
+    expect((await owner.agent.delete(`/api/projects/${projectId}/tasks/${assignedTaskId}`)).status).toBe(404);
+
+    const deletedTaskLogs = await owner.agent.get(
+      `/api/projects/${projectId}/activity?action=TASK_DELETED`
+    );
+    expect(deletedTaskLogs.body.activities).toHaveLength(1);
+    expect(deletedTaskLogs.body.activities[0].taskId).toBeNull();
+    expect(deletedTaskLogs.body.activities[0].taskTitleSnapshot).toBe('Future Assigned Task');
+
+    // Non-owner cannot delete project; owner delete succeeds and cascades
+    expect((await teammate.agent.delete(`/api/projects/${projectId}`)).status).toBe(403);
+    expect((await owner.agent.delete(`/api/projects/${projectId}`)).status).toBe(200);
+    expect((await owner.agent.get(`/api/projects/${projectId}`)).status).toBe(404);
   });
 });

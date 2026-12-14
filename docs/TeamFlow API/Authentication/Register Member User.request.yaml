@@ -1,0 +1,27 @@
+$kind: http-request
+url: "{{baseUrl}}/api/auth/register"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "name": "Bob Patel",
+      "email": "{{memberEmail}}",
+      "password": "Password123!"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Member registration returns 201 and user profile', () => {
+        pm.response.to.have.status(201);
+        const data = pm.response.json();
+        pm.expect(data.user && data.user.id).to.be.a('string');
+        pm.collectionVariables.set('memberId', data.user.id);
+        pm.collectionVariables.set('memberEmail', data.user.email);
+      });
+    language: text/javascript
+order: 2000

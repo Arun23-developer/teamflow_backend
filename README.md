@@ -6,10 +6,11 @@ Express + TypeScript + MongoDB (Mongoose) REST API for TeamFlow.
 
 Copy `.env.example` to `.env` and provide your MongoDB connection strings and a strong random `JWT_SECRET`:
 
-- `MONGO_URI`: Primary MongoDB connection string.
+- `MONGO_URI`: Primary MongoDB replica-set connection string (required for MongoDB multi-document transactions).
 - `MONGO_URI_TEST`: Dedicated, isolated MongoDB replica-set database used exclusively by `tests/integration.test.ts` (for example `/teamflow_test`). Integration tests refuse to run if `MONGO_URI_TEST` is missing or resolves to the same database as `MONGO_URI`.
 - `JWT_SECRET`: Signing secret for `HS256` session JWTs (never commit `.env`).
 - `CLIENT_URL`: Frontend origin allowed by CORS (defaults to `http://localhost:3000`).
+- `TRUST_PROXY`: Optional Express proxy setting (`loopback`, `true`, `false`, hop count such as `1`, or IP/CIDR; defaults to `loopback`).
 
 ## Scripts
 
@@ -24,12 +25,22 @@ npm run test:unit        # Run offline auth, project/RBAC, docs, and seed unit s
 npm run test:integration # Run MongoDB replica-set integration suite against MONGO_URI_TEST
 ```
 
-## API Documentation (Swagger / OpenAPI & Postman)
+## Swagger & API Documentation URLs
 
-- **Interactive Swagger UI**: `http://localhost:5000/api/docs` (also proxied via Next.js at `http://localhost:3000/api/docs`)
-- **Live OpenAPI 3.0.3 JSON**: `GET http://localhost:5000/api/docs.json`
-- **Static OpenAPI Spec**: [docs/openapi.json](docs/openapi.json) (regenerated via `npm run docs:export`)
-- **Postman Collection (v2.1)**: Import [docs/TeamFlow.postman_collection.json](docs/TeamFlow.postman_collection.json) into Postman. Auth requests automatically save `authToken`, `projectId`, `memberId`, `taskId`, `taskVersion`, and `commentId` collection variables for sequential execution.
+Start the backend (`npm run dev`), then open or query any of the URLs below:
+
+| Resource | URL |
+| :--- | :--- |
+| **Interactive Swagger UI (Backend)** | [http://localhost:5000/api/docs](http://localhost:5000/api/docs) |
+| **Interactive Swagger UI (Frontend Proxy)** | [http://localhost:3000/api/docs](http://localhost:3000/api/docs) |
+| **OpenAPI 3.0.3 Spec JSON (Live)** | [http://localhost:5000/api/docs.json](http://localhost:5000/api/docs.json) |
+| **OpenAPI 3.0.3 Spec JSON (Frontend Proxy)** | [http://localhost:3000/api/docs.json](http://localhost:3000/api/docs.json) |
+| **API Index** | [http://localhost:5000/](http://localhost:5000/) |
+| **Health Check** | [http://localhost:5000/api/health](http://localhost:5000/api/health) |
+
+- **Static OpenAPI Spec**: [docs/openapi.json](docs/openapi.json) (regenerated alongside Postman artifacts via `npm run docs:export`)
+- **Swagger Auth Note**: Execute `POST /api/auth/login` (or `/api/auth/register`) in Swagger UI to authenticate via `httpOnly` cookie automatically (`withCredentials: true`), or copy the `token` from the response into the **Authorize (`bearerAuth`)** dialog.
+- **Postman Collection**: Both [docs/TeamFlow.postman_collection.json](docs/TeamFlow.postman_collection.json) (v2.1 single-file import) and [`docs/TeamFlow API`](docs/TeamFlow%20API) (multi-file YAML collection with environment template in [`postman/environments/New Environment.environment.yaml`](postman/environments/New%20Environment.environment.yaml)) are kept in sync by `npm run docs:export`. Sequential runs register unique CI test accounts, execute CRUD/search/dashboard requests with `pm.test` assertions, and finish with `Cleanup & Logout`.
 
 ## Seed Data & Demo Credentials
 
@@ -61,3 +72,7 @@ From the workspace root (`TeamFlow/`):
   ```powershell
   npm --prefix teamflow_backend test; if ($?) { npm --prefix teamflow test }
   ```
+
+## CI / Postman Automation
+
+- **GitHub Actions**: [`.github/workflows/postman-api-tests.yml`](.github/workflows/postman-api-tests.yml) installs dependencies, runs `typecheck`/`build`/`test:unit`, starts `dist/server.js`, installs Postman CLI on `windows-latest`, logs in with `${{ secrets.POSTMAN_API_KEY }}`, runs `docs/TeamFlow API` against `postman/environments/New Environment.environment.yaml`, and stops the server afterward. Configure GitHub repository secrets `POSTMAN_API_KEY`, `MONGO_URI`, and `JWT_SECRET`.

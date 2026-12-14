@@ -1,0 +1,18 @@
+$kind: collection
+description: Complete Postman collection for the TeamFlow collaborative project and task management API. Covers Authentication, Projects & RBAC Members, Tasks (search, filters, sorting, pagination, optimistic concurrency), Comments, Activity Logs, Whole-Project Dashboard, and Cleanup/Logout.
+variables:
+  baseUrl: "http://localhost:5000"
+  authToken: ""
+  ownerEmail: ""
+  memberEmail: "bob@teamflow.dev"
+  memberId: ""
+  projectId: ""
+  taskId: ""
+  taskVersion: "0"
+  commentId: ""
+auth:
+  - id: f801771c-54fb-4aca-8905-d9a68901c38a
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: "{{authToken}}"

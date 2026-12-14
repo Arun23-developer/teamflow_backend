@@ -1,12 +1,27 @@
 import mongoose from 'mongoose';
 import { app } from './app.js';
 import { connectDB } from './db.js';
+import { resolveJwtSecret } from './middleware/auth.js';
 
-const port = process.env.PORT || 5000;
+function parsePort(rawPort: string | undefined): number {
+  const trimmed = rawPort?.trim();
+  if (!trimmed) {
+    return 5000;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid PORT "${rawPort}": must be an integer between 1 and 65535`);
+  }
+  const parsed = Number(trimmed);
+  if (parsed < 1 || parsed > 65535) {
+    throw new Error(`Invalid PORT "${rawPort}": must be an integer between 1 and 65535`);
+  }
+  return parsed;
+}
 
 async function startServer(): Promise<void> {
   try {
-    const jwtSecret = process.env.JWT_SECRET?.trim();
+    const port = parsePort(process.env.PORT);
+    const jwtSecret = resolveJwtSecret();
     if (!jwtSecret) {
       throw new Error('JWT_SECRET is missing in .env');
     }
@@ -22,9 +37,15 @@ async function startServer(): Promise<void> {
 
     const shutdown = async (): Promise<void> => {
       server.close(async () => {
-        await mongoose.disconnect();
-        process.exit(0);
+        try {
+          await mongoose.disconnect();
+        } catch (err) {
+          console.error('Error disconnecting MongoDB during shutdown:', err);
+        } finally {
+          process.exit(0);
+        }
       });
+      server.closeAllConnections?.();
     };
 
     process.once('SIGINT', () => void shutdown());

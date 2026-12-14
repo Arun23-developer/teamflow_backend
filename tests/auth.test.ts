@@ -83,7 +83,7 @@ vi.mock('../src/models/User.js', () => {
   };
 });
 
-import { app } from '../src/app.js';
+import { app, parseTrustProxy } from '../src/app.js';
 import { resetAuthRateLimiters } from '../src/routes/auth.routes.js';
 
 describe('Backend Authentication & Security Suite', () => {
@@ -291,5 +291,39 @@ describe('Backend Authentication & Security Suite', () => {
     });
     expect(blocked.status).toBe(429);
     expect(blocked.body.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('handles TRUST_PROXY coercion, case-insensitive bearer headers, 413 payloads, and removed /api/auth/test stub', async () => {
+    expect(parseTrustProxy(undefined)).toBe('loopback');
+    expect(parseTrustProxy('true')).toBe(true);
+    expect(parseTrustProxy('false')).toBe(false);
+    expect(parseTrustProxy('1')).toBe(1);
+    expect(() => app.set('trust proxy', parseTrustProxy('true'))).not.toThrow();
+    expect(() => app.set('trust proxy', parseTrustProxy('1'))).not.toThrow();
+    app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+
+    const testStub = await request(app).get('/api/auth/test');
+    expect(testStub.status).toBe(404);
+
+    const reg = await request(app).post('/api/auth/register').send({
+      name: 'Bearer Case User',
+      email: 'bearercase@teamflow.dev',
+      password: 'Password123!',
+    });
+    expect(reg.status).toBe(201);
+
+    const lowerBearer = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `bearer ${reg.body.token}`);
+    expect(lowerBearer.status).toBe(200);
+    expect(lowerBearer.body.user.email).toBe('bearercase@teamflow.dev');
+
+    const oversizedBody = 'x'.repeat(1024 * 1024 + 512);
+    const largeRes = await request(app)
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ email: 'bearercase@teamflow.dev', password: oversizedBody }));
+    expect(largeRes.status).toBe(413);
+    expect(largeRes.body.error.code).toBe('PAYLOAD_TOO_LARGE');
   });
 });

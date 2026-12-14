@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Get project returns owner role and member list', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.role).to.eql('owner');
+      });
+    language: text/javascript
+order: 3000

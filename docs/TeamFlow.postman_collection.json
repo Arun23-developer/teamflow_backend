@@ -1,26 +1,57 @@
 {
   "info": {
     "name": "TeamFlow API",
-    "_postman_id": "8e1f0a5c-5a4c-4c3b-9e6d-2b7a1f3d9a10",
-    "description": "Complete Postman collection for the TeamFlow collaborative project and task management API. Covers Authentication, Projects & RBAC Members, Tasks (search, filters, sorting, pagination, optimistic concurrency), Comments, Activity Logs, Whole-Project Dashboard, and Swagger/OpenAPI endpoints.",
+    "description": "Complete Postman collection for the TeamFlow collaborative project and task management API. Covers Authentication, Projects & RBAC Members, Tasks (search, filters, sorting, pagination, optimistic concurrency), Comments, Activity Logs, Whole-Project Dashboard, and Cleanup/Logout.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
-  "variable": [
-    { "key": "baseUrl", "value": "http://localhost:5000", "type": "string" },
-    { "key": "authToken", "value": "", "type": "string" },
-    { "key": "memberEmail", "value": "bob@teamflow.dev", "type": "string" },
-    { "key": "memberId", "value": "", "type": "string" },
-    { "key": "projectId", "value": "", "type": "string" },
-    { "key": "taskId", "value": "", "type": "string" },
-    { "key": "taskVersion", "value": "0", "type": "string" },
-    { "key": "commentId", "value": "", "type": "string" }
-  ],
   "auth": {
     "type": "bearer",
     "bearer": [
-      { "key": "token", "value": "{{authToken}}", "type": "string" }
+      {
+        "key": "token",
+        "value": "{{authToken}}",
+        "type": "string"
+      }
     ]
   },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000"
+    },
+    {
+      "key": "authToken",
+      "value": ""
+    },
+    {
+      "key": "ownerEmail",
+      "value": ""
+    },
+    {
+      "key": "memberEmail",
+      "value": "bob@teamflow.dev"
+    },
+    {
+      "key": "memberId",
+      "value": ""
+    },
+    {
+      "key": "projectId",
+      "value": ""
+    },
+    {
+      "key": "taskId",
+      "value": ""
+    },
+    {
+      "key": "taskVersion",
+      "value": "0"
+    },
+    {
+      "key": "commentId",
+      "value": ""
+    }
+  ],
   "item": [
     {
       "name": "System & Docs",
@@ -28,28 +59,75 @@
         {
           "name": "Health Check",
           "request": {
-            "auth": { "type": "noauth" },
             "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/health",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "health"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Health check returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.message).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Get OpenAPI 3.0 Spec JSON",
           "request": {
-            "auth": { "type": "noauth" },
             "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/docs.json",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "docs.json"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "docs.json"
+              ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('OpenAPI 3.0.3 specification returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const spec = pm.response.json();",
+                  "  pm.expect(spec.openapi).to.eql('3.0.3');",
+                  "  pm.expect(spec.info.title).to.eql('TeamFlow API');",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -58,97 +136,171 @@
       "item": [
         {
           "name": "Register Owner User",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Alice Chen\",\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            }
+          },
+          "response": [],
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;",
+                  "pm.collectionVariables.set('ownerEmail', `ci.owner.${suffix}@teamflow.dev`);",
+                  "pm.collectionVariables.set('memberEmail', `ci.member.${suffix}@teamflow.dev`);"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 201) {",
+                  "pm.test('Owner registration returns 201 and JWT', () => {",
+                  "  pm.response.to.have.status(201);",
                   "  const data = pm.response.json();",
-                  "  if (data.token) pm.collectionVariables.set('authToken', data.token);",
-                  "}"
+                  "  pm.expect(data.token).to.be.a('string');",
+                  "  pm.collectionVariables.set('authToken', data.token);",
+                  "});"
                 ]
               }
             }
-          ],
-          "request": {
-            "auth": { "type": "noauth" },
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"Alice Chen\",\n  \"email\": \"alice@teamflow.dev\",\n  \"password\": \"Password123!\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "register"]
-            }
-          }
+          ]
         },
         {
           "name": "Register Member User",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.response.code === 201) {",
-                  "  const data = pm.response.json();",
-                  "  if (data.user && data.user.id) pm.collectionVariables.set('memberId', data.user.id);",
-                  "  if (data.user && data.user.email) pm.collectionVariables.set('memberEmail', data.user.email);",
-                  "}"
-                ]
-              }
-            }
-          ],
           "request": {
-            "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Bob Patel\",\n  \"email\": \"bob@teamflow.dev\",\n  \"password\": \"Password123!\"\n}"
+              "raw": "{\n  \"name\": \"Bob Patel\",\n  \"email\": \"{{memberEmail}}\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{baseUrl}}/api/auth/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "register"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
             }
-          }
-        },
-        {
-          "name": "Login",
+          },
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 200) {",
+                  "pm.test('Member registration returns 201 and user profile', () => {",
+                  "  pm.response.to.have.status(201);",
                   "  const data = pm.response.json();",
-                  "  if (data.token) pm.collectionVariables.set('authToken', data.token);",
-                  "}"
+                  "  pm.expect(data.user && data.user.id).to.be.a('string');",
+                  "  pm.collectionVariables.set('memberId', data.user.id);",
+                  "  pm.collectionVariables.set('memberEmail', data.user.email);",
+                  "});"
                 ]
               }
             }
-          ],
+          ]
+        },
+        {
+          "name": "Login",
           "request": {
-            "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"alice@teamflow.dev\",\n  \"password\": \"Password123!\"\n}"
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Login returns 200 and session token', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.token).to.be.a('string');",
+                  "  pm.collectionVariables.set('authToken', data.token);",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Get Current User Profile (/me)",
@@ -157,35 +309,32 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/auth/me",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "me"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
             }
-          }
-        },
-        {
-          "name": "Logout (Revoke Session)",
+          },
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 200) {",
-                  "  pm.collectionVariables.set('authToken', '');",
-                  "}"
+                  "pm.test('Current profile matches authenticated owner', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.user.email).to.eql(pm.collectionVariables.get('ownerEmail'));",
+                  "});"
                 ]
               }
             }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/logout",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "logout"]
-            }
-          }
+          ]
         }
       ]
     },
@@ -194,35 +343,51 @@
       "item": [
         {
           "name": "Create Project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"TeamFlow Web Platform\",\n  \"description\": \"Core web application and REST API.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/projects",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects"
+              ]
+            }
+          },
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 201) {",
+                  "pm.test('Create project returns 201 and saves projectId', () => {",
+                  "  pm.response.to.have.status(201);",
                   "  const data = pm.response.json();",
-                  "  if (data.project && data.project._id) {",
-                  "    pm.collectionVariables.set('projectId', data.project._id);",
-                  "  }",
-                  "}"
+                  "  pm.expect(data.project && data.project._id).to.be.a('string');",
+                  "  pm.collectionVariables.set('projectId', data.project._id);",
+                  "});"
                 ]
               }
             }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"TeamFlow Web Platform\",\n  \"description\": \"Core web application and REST API.\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/projects",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects"]
-            }
-          }
+          ]
         },
         {
           "name": "List My Projects",
@@ -231,10 +396,31 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/projects",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects"
+              ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('List projects returns 200 with created project', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.projects).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Get Project Details",
@@ -243,26 +429,80 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}"
+              ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Get project returns owner role and member list', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.role).to.eql('owner');",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Update Project Settings (Owner Only)",
           "request": {
             "method": "PATCH",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"TeamFlow Web Platform v2\",\n  \"description\": \"Updated scope and delivery milestones.\"\n}"
+              "raw": "{\n  \"name\": \"TeamFlow Web Platform v2\",\n  \"description\": \"Updated scope and delivery milestones.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}"
+              ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Update project settings returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.project.name).to.eql('TeamFlow Web Platform v2');",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "List Project Members",
@@ -271,66 +511,85 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}/members",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "members"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "members"
+              ]
             }
-          }
-        },
-        {
-          "name": "Add Project Member by Email (Owner Only)",
+          },
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 200) {",
+                  "pm.test('List members returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
                   "  const data = pm.response.json();",
-                  "  const targetEmail = pm.collectionVariables.get('memberEmail');",
-                  "  const found = (data.members || []).find(m => m.email === targetEmail);",
-                  "  if (found && found.id) pm.collectionVariables.set('memberId', found.id);",
-                  "}"
+                  "  pm.expect(data.members).to.be.an('array').that.is.not.empty;",
+                  "});"
                 ]
               }
             }
-          ],
+          ]
+        },
+        {
+          "name": "Add Project Member by Email (Owner Only)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{memberEmail}}\"\n}"
+              "raw": "{\n  \"email\": \"{{memberEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}/members",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "members"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "members"
+              ]
             }
-          }
-        },
-        {
-          "name": "Remove Project Member (Owner Only)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/projects/{{projectId}}/members/{{memberId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "members", "{{memberId}}"]
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Add member returns 200 and includes added user', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  const targetEmail = pm.collectionVariables.get('memberEmail');",
+                  "  const found = (data.members || []).find((m) => m.email === targetEmail);",
+                  "  pm.expect(found).to.be.an('object');",
+                  "  pm.collectionVariables.set('memberId', found.id);",
+                  "});"
+                ]
+              }
             }
-          }
-        },
-        {
-          "name": "Delete Project (Owner Only)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/projects/{{projectId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}"]
-            }
-          }
+          ]
         }
       ]
     },
@@ -339,36 +598,54 @@
       "item": [
         {
           "name": "Create Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Implement API documentation\",\n  \"description\": \"Add OpenAPI 3.0 specification and Postman collection.\",\n  \"status\": \"To Do\",\n  \"priority\": \"High\",\n  \"dueDate\": \"2026-12-31T23:59:59.000Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tasks"
+              ]
+            }
+          },
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 201) {",
+                  "pm.test('Create task returns 201 and version 0', () => {",
+                  "  pm.response.to.have.status(201);",
                   "  const data = pm.response.json();",
-                  "  if (data.task && data.task._id) {",
-                  "    pm.collectionVariables.set('taskId', data.task._id);",
-                  "    pm.collectionVariables.set('taskVersion', String(data.task.version ?? 0));",
-                  "  }",
-                  "}"
+                  "  pm.expect(data.task && data.task._id).to.be.a('string');",
+                  "  pm.collectionVariables.set('taskId', data.task._id);",
+                  "  pm.collectionVariables.set('taskVersion', String(data.task.version ?? 0));",
+                  "});"
                 ]
               }
             }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Implement API documentation\",\n  \"description\": \"Add OpenAPI 3.0 specification and Postman collection.\",\n  \"status\": \"To Do\",\n  \"priority\": \"High\",\n  \"dueDate\": \"2026-12-31T23:59:59.000Z\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "tasks"]
-            }
-          }
+          ]
         },
         {
           "name": "List Tasks (Search, Filter, Sort, Paginate)",
@@ -377,21 +654,74 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks?search=API&status=To%20Do,In%20Progress&priority=High,Critical&sortBy=priority&sortOrder=desc&page=1&limit=10",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "tasks"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tasks"
+              ],
               "query": [
-                { "key": "search", "value": "API" },
-                { "key": "status", "value": "To Do,In Progress" },
-                { "key": "priority", "value": "High,Critical" },
-                { "key": "overdue", "value": "false", "disabled": true },
-                { "key": "assignee", "value": "unassigned", "disabled": true },
-                { "key": "sortBy", "value": "priority" },
-                { "key": "sortOrder", "value": "desc" },
-                { "key": "page", "value": "1" },
-                { "key": "limit", "value": "10" }
+                {
+                  "key": "search",
+                  "value": "API"
+                },
+                {
+                  "key": "status",
+                  "value": "To Do,In Progress"
+                },
+                {
+                  "key": "priority",
+                  "value": "High,Critical"
+                },
+                {
+                  "key": "overdue",
+                  "value": "false",
+                  "disabled": true
+                },
+                {
+                  "key": "assignee",
+                  "value": "unassigned",
+                  "disabled": true
+                },
+                {
+                  "key": "sortBy",
+                  "value": "priority"
+                },
+                {
+                  "key": "sortOrder",
+                  "value": "desc"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
               ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Filtered task query returns 200 and pagination meta', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.tasks).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(data.pagination.page).to.eql(1);",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Get Task by ID",
@@ -400,54 +730,85 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "tasks", "{{taskId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tasks",
+                "{{taskId}}"
+              ]
             }
-          }
-        },
-        {
-          "name": "Update Task (Optimistic Concurrency)",
+          },
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 200) {",
+                  "pm.test('Get task returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
                   "  const data = pm.response.json();",
-                  "  if (data.task && typeof data.task.version === 'number') {",
-                  "    pm.collectionVariables.set('taskVersion', String(data.task.version));",
-                  "  }",
-                  "}"
+                  "  pm.expect(data.task._id).to.eql(pm.collectionVariables.get('taskId'));",
+                  "});"
                 ]
               }
             }
-          ],
+          ]
+        },
+        {
+          "name": "Update Task (Optimistic Concurrency)",
           "request": {
             "method": "PATCH",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"version\": {{taskVersion}},\n  \"status\": \"In Progress\",\n  \"priority\": \"Critical\"\n}"
+              "raw": "{\n  \"version\": {{taskVersion}},\n  \"status\": \"In Progress\",\n  \"priority\": \"Critical\",\n  \"assigneeId\": \"{{memberId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "tasks", "{{taskId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tasks",
+                "{{taskId}}"
+              ]
             }
-          }
-        },
-        {
-          "name": "Delete Task",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "tasks", "{{taskId}}"]
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Update task increments version', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.task.status).to.eql('In Progress');",
+                  "  pm.collectionVariables.set('taskVersion', String(data.task.version));",
+                  "});"
+                ]
+              }
             }
-          }
+          ]
         }
       ]
     },
@@ -456,35 +817,53 @@
       "item": [
         {
           "name": "Add Comment to Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Swagger UI and Postman collection verified.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/comments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "{{taskId}}",
+                "comments"
+              ]
+            }
+          },
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 201) {",
+                  "pm.test('Create comment returns 201 and saves commentId', () => {",
+                  "  pm.response.to.have.status(201);",
                   "  const data = pm.response.json();",
-                  "  if (data.comment && data.comment._id) {",
-                  "    pm.collectionVariables.set('commentId', data.comment._id);",
-                  "  }",
-                  "}"
+                  "  pm.expect(data.comment && data.comment._id).to.be.a('string');",
+                  "  pm.collectionVariables.set('commentId', data.comment._id);",
+                  "});"
                 ]
               }
             }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"body\": \"Swagger UI and Postman collection verified.\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/comments",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "tasks", "{{taskId}}", "comments"]
-            }
-          }
+          ]
         },
         {
           "name": "List Task Comments",
@@ -493,26 +872,43 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/tasks/{{taskId}}/comments?page=1&limit=50",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "tasks", "{{taskId}}", "comments"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "{{taskId}}",
+                "comments"
+              ],
               "query": [
-                { "key": "page", "value": "1" },
-                { "key": "limit", "value": "50" }
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
               ]
             }
-          }
-        },
-        {
-          "name": "Delete Comment (Author or Owner)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/comments/{{commentId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "tasks", "{{taskId}}", "comments", "{{commentId}}"]
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('List comments returns created comment', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.comments).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
             }
-          }
+          ]
         }
       ]
     },
@@ -526,16 +922,53 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}/activity?page=1&limit=25",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "activity"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "activity"
+              ],
               "query": [
-                { "key": "action", "value": "STATUS_CHANGED", "disabled": true },
-                { "key": "taskId", "value": "{{taskId}}", "disabled": true },
-                { "key": "page", "value": "1" },
-                { "key": "limit", "value": "25" }
+                {
+                  "key": "action",
+                  "value": "STATUS_CHANGED",
+                  "disabled": true
+                },
+                {
+                  "key": "taskId",
+                  "value": "{{taskId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "25"
+                }
               ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Activity log returns 200 with recorded events', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.activities).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Get Project Dashboard Metrics",
@@ -544,10 +977,210 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/projects/{{projectId}}/dashboard",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "projects", "{{projectId}}", "dashboard"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "dashboard"
+              ]
             }
-          }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Dashboard returns whole-project stats and recentActivity <= 10', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.stats.totalTasks).to.eql(1);",
+                  "  pm.expect(data.recentActivity.length).to.be.at.most(10);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cleanup & Logout",
+      "item": [
+        {
+          "name": "Delete Comment (Author or Owner)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/comments/{{commentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "{{taskId}}",
+                "comments",
+                "{{commentId}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Delete comment returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Task",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "tasks",
+                "{{taskId}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Delete task returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Remove Project Member (Owner Only)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}/members/{{memberId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}",
+                "members",
+                "{{memberId}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Remove project member returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete Project (Owner Only)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "projects",
+                "{{projectId}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Delete project returns 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout (Revoke Session)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Logout returns 200 and clears authToken', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.collectionVariables.set('authToken', '');",
+                  "  pm.collectionVariables.set('projectId', '');",
+                  "  pm.collectionVariables.set('taskId', '');",
+                  "  pm.collectionVariables.set('commentId', '');",
+                  "  pm.collectionVariables.set('memberId', '');",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

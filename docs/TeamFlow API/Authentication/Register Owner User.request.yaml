@@ -1,0 +1,32 @@
+$kind: http-request
+url: "{{baseUrl}}/api/auth/register"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "name": "Alice Chen",
+      "email": "{{ownerEmail}}",
+      "password": "Password123!"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: beforeRequest
+    code: |-
+      const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+      pm.collectionVariables.set('ownerEmail', `ci.owner.${suffix}@teamflow.dev`);
+      pm.collectionVariables.set('memberEmail', `ci.member.${suffix}@teamflow.dev`);
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test('Owner registration returns 201 and JWT', () => {
+        pm.response.to.have.status(201);
+        const data = pm.response.json();
+        pm.expect(data.token).to.be.a('string');
+        pm.collectionVariables.set('authToken', data.token);
+      });
+    language: text/javascript
+order: 1000

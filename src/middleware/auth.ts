@@ -10,6 +10,12 @@ interface AuthTokenPayload extends JwtPayload {
 
 const TOKEN_COOKIE_NAME = 'token';
 
+/** Resolve trimmed JWT signing secret from environment or return null when unset. */
+export function resolveJwtSecret(): string | null {
+  const secret = process.env.JWT_SECRET?.trim();
+  return secret || null;
+}
+
 function clearStaleCookieIfNeeded(res: Response, usedCookieToken: boolean): void {
   if (!usedCookieToken) {
     return;
@@ -24,14 +30,15 @@ function clearStaleCookieIfNeeded(res: Response, usedCookieToken: boolean): void
 
 /** Verify JWT from Bearer header or httpOnly cookie and enforce DB tokenVersion revocation. */
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const jwtSecret = process.env.JWT_SECRET;
+  const jwtSecret = resolveJwtSecret();
   if (!jwtSecret) {
     next(new Error('JWT_SECRET is missing in environment'));
     return;
   }
 
   const authHeader = req.headers.authorization;
-  const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() || undefined : undefined;
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader ?? '');
+  const bearer = bearerMatch ? bearerMatch[1].trim() || undefined : undefined;
   const cookieToken =
     typeof req.cookies?.[TOKEN_COOKIE_NAME] === 'string' && req.cookies[TOKEN_COOKIE_NAME]
       ? req.cookies[TOKEN_COOKIE_NAME]
@@ -77,4 +84,13 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     clearStaleCookieIfNeeded(res, usedCookieToken);
     res.status(401).json({ error: { code: 'INVALID_TOKEN', message: 'Invalid or expired token' } });
   }
+}
+
+/** Reuse already-authenticated req.user from parent router, falling back to requireAuth. */
+export function ensureAuth(req: Request, res: Response, next: NextFunction): void {
+  if (req.user) {
+    next();
+    return;
+  }
+  void requireAuth(req, res, next);
 }

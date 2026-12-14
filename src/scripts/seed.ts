@@ -380,7 +380,7 @@ export async function seedDatabase(now: Date = new Date()): Promise<SeedSummary>
     User.deleteMany({}),
   ]);
 
-  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 12);
 
   const users = await User.insertMany(
     DEMO_ACCOUNTS.map((account) => ({
@@ -496,69 +496,68 @@ export async function seedDatabase(now: Date = new Date()): Promise<SeedSummary>
     },
   ]);
 
-  const rawActivities: SeedActivityInput[] = [
+  const memberAddedActivities: SeedActivityInput[] = [
     {
       projectId: project1._id,
       actorId: alice._id,
       action: 'MEMBER_ADDED',
-      newValue: { userId: bob._id, email: bob.email, name: bob.name },
-    },
-    {
-      projectId: project1._id,
-      actorId: alice._id,
-      action: 'MEMBER_ADDED',
-      newValue: { userId: carol._id, email: carol.email, name: carol.name },
+      newValue: { userId: bob._id.toString(), email: bob.email, name: bob.name },
     },
     {
       projectId: project1._id,
       actorId: alice._id,
       action: 'MEMBER_ADDED',
-      newValue: { userId: david._id, email: david.email, name: david.name },
+      newValue: { userId: carol._id.toString(), email: carol.email, name: carol.name },
+    },
+    {
+      projectId: project1._id,
+      actorId: alice._id,
+      action: 'MEMBER_ADDED',
+      newValue: { userId: david._id.toString(), email: david.email, name: david.name },
     },
     {
       projectId: project2._id,
       actorId: bob._id,
       action: 'MEMBER_ADDED',
-      newValue: { userId: alice._id, email: alice.email, name: alice.name },
+      newValue: { userId: alice._id.toString(), email: alice.email, name: alice.name },
     },
     {
       projectId: project2._id,
       actorId: bob._id,
       action: 'MEMBER_ADDED',
-      newValue: { userId: carol._id, email: carol.email, name: carol.name },
+      newValue: { userId: carol._id.toString(), email: carol.email, name: carol.name },
     },
     {
       projectId: project2._id,
       actorId: bob._id,
       action: 'MEMBER_ADDED',
-      newValue: { userId: eva._id, email: eva.email, name: eva.name },
+      newValue: { userId: eva._id.toString(), email: eva.email, name: eva.name },
     },
   ];
 
-  for (const task of allTasks) {
-    rawActivities.push({
+  const taskCreatedActivities: SeedActivityInput[] = allTasks.map((task) => ({
+    projectId: task.projectId,
+    actorId: task.createdBy,
+    action: 'TASK_CREATED',
+    taskId: task._id,
+    taskTitleSnapshot: task.title,
+    newValue: { status: task.status, priority: task.priority },
+    createdAt: task.createdAt,
+  }));
+
+  const statusChangedActivities: SeedActivityInput[] = allTasks
+    .filter((task) => task.status !== 'Backlog')
+    .map((task) => ({
       projectId: task.projectId,
-      actorId: task.createdBy,
-      action: 'TASK_CREATED',
+      actorId: task.assigneeId ?? task.createdBy,
+      action: 'STATUS_CHANGED',
       taskId: task._id,
       taskTitleSnapshot: task.title,
-      newValue: { status: task.status, priority: task.priority },
-    });
+      previousValue: 'Backlog',
+      newValue: task.status,
+    }));
 
-    if (task.status !== 'Backlog') {
-      rawActivities.push({
-        projectId: task.projectId,
-        actorId: task.assigneeId ?? task.createdBy,
-        action: 'STATUS_CHANGED',
-        taskId: task._id,
-        taskTitleSnapshot: task.title,
-        previousValue: 'Backlog',
-        newValue: task.status,
-      });
-    }
-  }
-
-  rawActivities.push(
+  const assigneeChangedActivities: SeedActivityInput[] = [
     {
       projectId: project1._id,
       actorId: alice._id,
@@ -576,14 +575,25 @@ export async function seedDatabase(now: Date = new Date()): Promise<SeedSummary>
       taskTitleSnapshot: insertedP2Tasks[3].title,
       previousValue: null,
       newValue: eva._id.toString(),
-    }
-  );
+    },
+  ];
 
-  // Assign monotonically increasing timestamps so timeline and top-10 dashboard ordering is deterministic.
-  const activityDocs = rawActivities.map((entry, idx) => ({
-    ...entry,
-    createdAt: minutesAgo(now, (rawActivities.length - idx) * 5),
-  }));
+  // Stagger phases chronologically so MEMBER_ADDED precedes Task.createdAt and later updates follow in order.
+  const activityDocs: SeedActivityInput[] = [
+    ...memberAddedActivities.map((entry, idx) => ({
+      ...entry,
+      createdAt: minutesAgo(now, 1200 - idx * 5),
+    })),
+    ...taskCreatedActivities,
+    ...statusChangedActivities.map((entry, idx) => ({
+      ...entry,
+      createdAt: minutesAgo(now, 280 - idx * 5),
+    })),
+    ...assigneeChangedActivities.map((entry, idx) => ({
+      ...entry,
+      createdAt: minutesAgo(now, 15 - idx * 5),
+    })),
+  ];
 
   await ActivityLog.insertMany(activityDocs);
 
@@ -612,6 +622,11 @@ export function formatDemoCredentialsReport(summary: SeedSummary): string {
 }
 
 async function runSeedCli(): Promise<void> {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SEED_IN_PRODUCTION !== 'true') {
+    console.error('Refusing to run destructive seed in production without ALLOW_SEED_IN_PRODUCTION=true.');
+    process.exitCode = 1;
+    return;
+  }
   try {
     await connectDB();
     const summary = await seedDatabase();

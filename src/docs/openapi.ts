@@ -12,6 +12,10 @@ export const openApiSpec = {
   },
   servers: [
     {
+      url: '/',
+      description: 'Current Origin (Direct or Proxied)',
+    },
+    {
       url: 'http://localhost:5000',
       description: 'Local Express Backend',
     },
@@ -148,7 +152,7 @@ export const openApiSpec = {
         required: ['name'],
         properties: {
           name: { type: 'string', minLength: 1, maxLength: 100, example: 'API Migration' },
-          description: { type: 'string', maxLength: 1000, example: 'Scope and delivery milestones' },
+          description: { type: 'string', maxLength: 1000, nullable: true, example: 'Scope and delivery milestones' },
         },
       },
       UpdateProjectRequest: {
@@ -156,7 +160,7 @@ export const openApiSpec = {
         description: 'At least one field (name or description) must be provided.',
         properties: {
           name: { type: 'string', minLength: 1, maxLength: 100 },
-          description: { type: 'string', maxLength: 1000 },
+          description: { type: 'string', maxLength: 1000, nullable: true },
         },
       },
       AddMemberRequest: {
@@ -201,15 +205,20 @@ export const openApiSpec = {
         required: ['title'],
         properties: {
           title: { type: 'string', minLength: 1, maxLength: 150, example: 'Implement API validation' },
-          description: { type: 'string', maxLength: 5000 },
+          description: { type: 'string', maxLength: 5000, nullable: true },
           status: { $ref: '#/components/schemas/TaskStatus' },
           priority: { $ref: '#/components/schemas/TaskPriority' },
           assigneeId: {
             type: 'string',
             nullable: true,
-            description: 'Project owner only; must be a current project member ObjectId',
+            description: 'Project owner only; current project member ObjectId, empty string, or null',
           },
-          dueDate: { type: 'string', format: 'date-time', nullable: true },
+          dueDate: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description: 'ISO date/time string, empty string, or null',
+          },
         },
       },
       UpdateTaskRequest: {
@@ -218,19 +227,25 @@ export const openApiSpec = {
         properties: {
           version: {
             type: 'integer',
+            minimum: 0,
             description: 'Current task version for optimistic concurrency control',
             example: 0,
           },
           title: { type: 'string', minLength: 1, maxLength: 150 },
-          description: { type: 'string', maxLength: 5000 },
+          description: { type: 'string', maxLength: 5000, nullable: true },
           status: { $ref: '#/components/schemas/TaskStatus' },
           priority: { $ref: '#/components/schemas/TaskPriority' },
           assigneeId: {
             type: 'string',
             nullable: true,
-            description: 'Project owner only; must be a current project member ObjectId or null',
+            description: 'Project owner only when assigning/reassigning; empty string or null unassigns',
           },
-          dueDate: { type: 'string', format: 'date-time', nullable: true },
+          dueDate: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description: 'ISO date/time string, empty string, or null',
+          },
         },
       },
       PaginationMeta: {
@@ -258,9 +273,10 @@ export const openApiSpec = {
       },
       CreateCommentRequest: {
         type: 'object',
-        required: ['body'],
+        description: 'Provide `body` (or `content` alias) with non-empty comment text.',
         properties: {
           body: { type: 'string', minLength: 1, maxLength: 2000 },
+          content: { type: 'string', minLength: 1, maxLength: 2000 },
         },
       },
       ActivityAction: {
@@ -276,7 +292,15 @@ export const openApiSpec = {
             oneOf: [{ type: 'string' }, { $ref: '#/components/schemas/UserSummary' }],
           },
           action: { $ref: '#/components/schemas/ActivityAction' },
-          taskId: { nullable: true, type: 'object' },
+          taskId: {
+            nullable: true,
+            type: 'object',
+            properties: {
+              _id: { type: 'string' },
+              title: { type: 'string' },
+              status: { $ref: '#/components/schemas/TaskStatus' },
+            },
+          },
           taskTitleSnapshot: { type: 'string', nullable: true },
           previousValue: { nullable: true },
           newValue: { nullable: true },
@@ -470,15 +494,6 @@ export const openApiSpec = {
         },
       },
     },
-    '/api/auth/test': {
-      get: {
-        tags: ['Authentication'],
-        summary: 'Auth router health check',
-        responses: {
-          '200': { description: 'Auth routes ready' },
-        },
-      },
-    },
     '/api/auth/register': {
       post: {
         tags: ['Authentication'],
@@ -619,6 +634,21 @@ export const openApiSpec = {
         responses: {
           '200': {
             description: 'Project details, current role, and member profiles',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    project: { $ref: '#/components/schemas/Project' },
+                    role: { $ref: '#/components/schemas/ProjectRole' },
+                    members: {
+                      type: 'array',
+                      items: { $ref: '#/components/schemas/ProjectMemberProfile' },
+                    },
+                  },
+                },
+              },
+            },
           },
           '400': { $ref: '#/components/responses/ValidationError' },
           '401': { $ref: '#/components/responses/Unauthorized' },
@@ -640,6 +670,14 @@ export const openApiSpec = {
         responses: {
           '200': {
             description: 'Updated project',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { project: { $ref: '#/components/schemas/Project' } },
+                },
+              },
+            },
           },
           '400': { $ref: '#/components/responses/ValidationError' },
           '401': { $ref: '#/components/responses/Unauthorized' },
@@ -702,7 +740,23 @@ export const openApiSpec = {
           },
         },
         responses: {
-          '200': { description: 'Member added and MEMBER_ADDED logged' },
+          '200': {
+            description: 'Member added and MEMBER_ADDED logged',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    project: { $ref: '#/components/schemas/Project' },
+                    members: {
+                      type: 'array',
+                      items: { $ref: '#/components/schemas/ProjectMemberProfile' },
+                    },
+                  },
+                },
+              },
+            },
+          },
           '400': { $ref: '#/components/responses/ValidationError' },
           '401': { $ref: '#/components/responses/Unauthorized' },
           '403': { $ref: '#/components/responses/Forbidden' },
@@ -759,7 +813,7 @@ export const openApiSpec = {
             name: 'overdue',
             in: 'query',
             schema: { type: 'string', enum: ['true', 'false'] },
-            description: 'Set `true` for tasks with past UTC dueDate and status != Done',
+            description: 'Set `true` for overdue tasks (`dueDate < now` & status != Done) or `false` for non-overdue tasks',
           },
           {
             name: 'sortBy',

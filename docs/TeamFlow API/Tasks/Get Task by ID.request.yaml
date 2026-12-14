@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Get task returns 200', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.task._id).to.eql(pm.collectionVariables.get('taskId'));
+      });
+    language: text/javascript
+order: 3000

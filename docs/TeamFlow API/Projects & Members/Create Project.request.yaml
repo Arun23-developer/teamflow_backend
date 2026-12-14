@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{baseUrl}}/api/projects"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "name": "TeamFlow Web Platform",
+      "description": "Core web application and REST API."
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Create project returns 201 and saves projectId', () => {
+        pm.response.to.have.status(201);
+        const data = pm.response.json();
+        pm.expect(data.project && data.project._id).to.be.a('string');
+        pm.collectionVariables.set('projectId', data.project._id);
+      });
+    language: text/javascript
+order: 1000

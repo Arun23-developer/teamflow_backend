@@ -7,6 +7,10 @@
   },
   "servers": [
     {
+      "url": "/",
+      "description": "Current Origin (Direct or Proxied)"
+    },
+    {
       "url": "http://localhost:5000",
       "description": "Local Express Backend"
     },
@@ -303,6 +307,7 @@
           "description": {
             "type": "string",
             "maxLength": 1000,
+            "nullable": true,
             "example": "Scope and delivery milestones"
           }
         }
@@ -318,7 +323,8 @@
           },
           "description": {
             "type": "string",
-            "maxLength": 1000
+            "maxLength": 1000,
+            "nullable": true
           }
         }
       },
@@ -429,7 +435,8 @@
           },
           "description": {
             "type": "string",
-            "maxLength": 5000
+            "maxLength": 5000,
+            "nullable": true
           },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
@@ -440,12 +447,13 @@
           "assigneeId": {
             "type": "string",
             "nullable": true,
-            "description": "Project owner only; must be a current project member ObjectId"
+            "description": "Project owner only; current project member ObjectId, empty string, or null"
           },
           "dueDate": {
             "type": "string",
             "format": "date-time",
-            "nullable": true
+            "nullable": true,
+            "description": "ISO date/time string, empty string, or null"
           }
         }
       },
@@ -457,6 +465,7 @@
         "properties": {
           "version": {
             "type": "integer",
+            "minimum": 0,
             "description": "Current task version for optimistic concurrency control",
             "example": 0
           },
@@ -467,7 +476,8 @@
           },
           "description": {
             "type": "string",
-            "maxLength": 5000
+            "maxLength": 5000,
+            "nullable": true
           },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
@@ -478,12 +488,13 @@
           "assigneeId": {
             "type": "string",
             "nullable": true,
-            "description": "Project owner only; must be a current project member ObjectId or null"
+            "description": "Project owner only when assigning/reassigning; empty string or null unassigns"
           },
           "dueDate": {
             "type": "string",
             "format": "date-time",
-            "nullable": true
+            "nullable": true,
+            "description": "ISO date/time string, empty string, or null"
           }
         }
       },
@@ -542,11 +553,14 @@
       },
       "CreateCommentRequest": {
         "type": "object",
-        "required": [
-          "body"
-        ],
+        "description": "Provide `body` (or `content` alias) with non-empty comment text.",
         "properties": {
           "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "content": {
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
@@ -588,7 +602,18 @@
           },
           "taskId": {
             "nullable": true,
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/TaskStatus"
+              }
+            }
           },
           "taskTitleSnapshot": {
             "type": "string",
@@ -878,19 +903,6 @@
         }
       }
     },
-    "/api/auth/test": {
-      "get": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Auth router health check",
-        "responses": {
-          "200": {
-            "description": "Auth routes ready"
-          }
-        }
-      }
-    },
     "/api/auth/register": {
       "post": {
         "tags": [
@@ -1138,7 +1150,28 @@
         ],
         "responses": {
           "200": {
-            "description": "Project details, current role, and member profiles"
+            "description": "Project details, current role, and member profiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "project": {
+                      "$ref": "#/components/schemas/Project"
+                    },
+                    "role": {
+                      "$ref": "#/components/schemas/ProjectRole"
+                    },
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectMemberProfile"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
@@ -1184,7 +1217,19 @@
         },
         "responses": {
           "200": {
-            "description": "Updated project"
+            "description": "Updated project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "project": {
+                      "$ref": "#/components/schemas/Project"
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
@@ -1319,7 +1364,25 @@
         },
         "responses": {
           "200": {
-            "description": "Member added and MEMBER_ADDED logged"
+            "description": "Member added and MEMBER_ADDED logged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "project": {
+                      "$ref": "#/components/schemas/Project"
+                    },
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectMemberProfile"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
@@ -1440,7 +1503,7 @@
                 "false"
               ]
             },
-            "description": "Set `true` for tasks with past UTC dueDate and status != Done"
+            "description": "Set `true` for overdue tasks (`dueDate < now` & status != Done) or `false` for non-overdue tasks"
           },
           {
             "name": "sortBy",

@@ -1,0 +1,18 @@
+$kind: http-request
+url: "{{baseUrl}}/api/tasks/{{taskId}}/comments?page=1&limit=50"
+method: GET
+queryParams:
+  - key: page
+    value: "1"
+  - key: limit
+    value: "50"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('List comments returns created comment', () => {
+        pm.response.to.have.status(200);
+        const data = pm.response.json();
+        pm.expect(data.comments).to.be.an('array').that.is.not.empty;
+      });
+    language: text/javascript
+order: 2000
