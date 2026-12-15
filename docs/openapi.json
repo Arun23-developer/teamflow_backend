@@ -158,6 +158,7 @@
             "type": "string",
             "minLength": 8,
             "maxLength": 128,
+            "description": "Minimum 8 characters including letters, numbers, and symbols",
             "example": "Password123!"
           }
         }

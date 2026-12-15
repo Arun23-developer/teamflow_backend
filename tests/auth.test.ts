@@ -154,6 +154,12 @@ describe('Backend Authentication & Security Suite', () => {
       { name: 'Valid Name', email: 'not-an-email', password: 'Password123!' },
       { name: 'Valid Name', email: 'a@test.com', password: 'short' },
       { name: 'Valid Name', email: 'a@test.com', password: '        ' },
+      { name: 'Valid Name', email: 'a@test.com', password: 'lettersonly' },
+      { name: 'Valid Name', email: 'a@test.com', password: '12345678' },
+      { name: 'Valid Name', email: 'a@test.com', password: 'Password1' },
+      { name: 'Valid Name', email: 'a@test.com', password: 'Password!' },
+      { name: 'Valid Name', email: 'a@test.com', password: '1234567!' },
+      { name: 'Valid Name', email: 'a@test.com', password: 'Password 1' },
       { name: 'Valid Name', email: { $gt: '' }, password: 'Password123!' },
     ];
 
@@ -162,6 +168,13 @@ describe('Backend Authentication & Security Suite', () => {
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
     }
+
+    const strongReg = await request(app).post('/api/auth/register').send({
+      name: 'Valid Name',
+      email: 'complex@test.com',
+      password: 'Pass12!@',
+    });
+    expect(strongReg.status).toBe(201);
   });
 
   it('protects /api/auth/me, /api/auth/logout, and /api/projects from unauthenticated/invalid/expired tokens', async () => {

@@ -87,7 +87,13 @@ export const openApiSpec = {
         properties: {
           name: { type: 'string', minLength: 2, maxLength: 80, example: 'Alice Chen' },
           email: { type: 'string', format: 'email', maxLength: 254, example: 'alice@teamflow.dev' },
-          password: { type: 'string', minLength: 8, maxLength: 128, example: 'Password123!' },
+          password: {
+            type: 'string',
+            minLength: 8,
+            maxLength: 128,
+            description: 'Minimum 8 characters including letters, numbers, and symbols',
+            example: 'Password123!',
+          },
         },
       },
       LoginRequest: {

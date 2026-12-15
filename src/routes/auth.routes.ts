@@ -41,6 +41,14 @@ const loginLimiter = rateLimit({
   message: { error: { code: 'RATE_LIMITED', message: 'Too many failed login attempts, please try again later' } },
 });
 
+const PASSWORD_COMPLEXITY_MESSAGE =
+  'Password must include at least one letter, one number, and one symbol';
+
+/** Check whether a password contains at least one letter, number, and non-whitespace symbol. */
+export function hasRequiredPasswordComplexity(password: string): boolean {
+  return /[A-Za-z]/.test(password) && /\d/.test(password) && /[^A-Za-z0-9\s]/.test(password);
+}
+
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80, 'Name max 80 characters'),
   email: z
@@ -54,7 +62,8 @@ const registerSchema = z.object({
     .string()
     .min(8, 'Password must be at least 8 characters')
     .max(128, 'Password max 128 characters')
-    .refine((v) => v.trim().length > 0, 'Password cannot be only whitespace'),
+    .refine((v) => v.trim().length > 0, 'Password cannot be only whitespace')
+    .refine(hasRequiredPasswordComplexity, PASSWORD_COMPLEXITY_MESSAGE),
 });
 
 const loginSchema = z.object({
