@@ -76,4 +76,4 @@ jobs:
           if [[ -f .server.pid ]]; then
             kill "$(cat .server.pid)" 2>/dev/null || true
             rm -f .server.pid .server.log
-          }
+          fi
