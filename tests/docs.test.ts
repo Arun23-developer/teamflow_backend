@@ -181,9 +181,15 @@ describe('API Documentation & Postman Collection', () => {
     }
 
     const envDir = resolve(ROOT_DIR, 'postman/environments');
-    for (const envFile of collectFilesRecursively(envDir)) {
+    const envFiles = collectFilesRecursively(envDir);
+    expect(envFiles.some((f) => /-\d+\.environment\.yaml$/i.test(f))).toBe(false);
+    for (const envFile of envFiles) {
       const envContent = readFileSync(envFile, 'utf8');
       filesToScanForTokens.push(envContent);
+      expect(envContent).not.toMatch(/^\s*-\s*key:\s*[|>]/m);
+      expect(envContent).not.toMatch(
+        /(?:JWT_SECRET|MONGO_URI|MONGO_URI_TEST|MONGODB_PASSWORD)\s*=\s*\S+/
+      );
       expect(envContent).not.toMatch(
         /key:\s*(?:JWT_SECRET|MONGO_URI|MONGO_URI_TEST|MONGODB_PASSWORD)\s*\r?\n\s*value:\s*(?!''|""|$)\S+/
       );

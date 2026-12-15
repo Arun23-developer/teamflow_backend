@@ -75,4 +75,4 @@ From the workspace root (`TeamFlow/`):
 
 ## CI / Postman Automation
 
-- **GitHub Actions**: [`.github/workflows/postman-api-tests.yml`](.github/workflows/postman-api-tests.yml) installs dependencies, runs `typecheck`/`build`/`test:unit`, starts `dist/server.js`, installs Postman CLI on `windows-latest`, logs in with `${{ secrets.POSTMAN_API_KEY }}`, runs `docs/TeamFlow API` against `postman/environments/New Environment.environment.yaml`, and stops the server afterward. Configure GitHub repository secrets `POSTMAN_API_KEY`, `MONGO_URI`, and `JWT_SECRET`.
+- **GitHub Actions**: [`.github/workflows/postman-api-tests.yml`](.github/workflows/postman-api-tests.yml) installs dependencies, runs `typecheck`/`build`/`test:unit`, starts `dist/server.js` (using repository secrets `MONGO_URI` and `JWT_SECRET` when provided, or automatically launching an isolated ephemeral MongoDB replica set and ephemeral `JWT_SECRET` when omitted), installs Postman CLI on `windows-latest`, logs in when `${{ secrets.POSTMAN_API_KEY }}` is set, runs `docs/TeamFlow API` against `postman/environments/New Environment.environment.yaml`, and stops the server and ephemeral database afterward.
