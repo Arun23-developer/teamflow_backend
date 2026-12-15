@@ -75,4 +75,4 @@ From the workspace root (`TeamFlow/`):
 
 ## CI / Postman Automation
 
-- **GitHub Actions**: [`.github/workflows/postman-api-tests.yml`](.github/workflows/postman-api-tests.yml) installs dependencies, runs `typecheck`/`build`/`test:unit`, starts `dist/server.js`, installs Postman CLI on `windows-latest`, logs in with `${{ secrets.POSTMAN_API_KEY }}`, runs `docs/TeamFlow API` against `postman/environments/New Environment.environment.yaml`, and stops the server afterward. Configure GitHub repository secrets `POSTMAN_API_KEY`, `MONGO_URI`, and `JWT_SECRET`.
+- **GitHub Actions**: [`.github/workflows/postman-api-tests.yml`](.github/workflows/postman-api-tests.yml) installs dependencies, runs `typecheck`/`build`/`test:unit`, starts an ephemeral MongoDB replica set and the API with a CI-only JWT secret, then runs the local Postman collection with Postman CLI. No repository secrets are required; a Postman API key is only needed if run results should be uploaded to Postman.

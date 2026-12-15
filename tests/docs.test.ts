@@ -197,10 +197,13 @@ describe('API Documentation & Postman Collection', () => {
     expect(existsSync(workflowPath)).toBe(true);
     const workflowRaw = readFileSync(workflowPath, 'utf8');
     expect(workflowRaw).toContain('name: Automated API tests using Postman CLI');
-    expect(workflowRaw).toContain('postman login --with-api-key ${{ secrets.POSTMAN_API_KEY }}');
-    expect(workflowRaw).toContain(
-      'postman collection run "${{ github.workspace }}/docs/TeamFlow API" -e "postman/environments/New Environment.environment.yaml"'
-    );
+    expect(workflowRaw).toContain('image: mongo:8.0');
+    expect(workflowRaw).toContain('--replSet rs0');
+    expect(workflowRaw).toContain('MONGO_URI: mongodb://localhost:27017/teamflow?replicaSet=rs0');
+    expect(workflowRaw).toContain('JWT_SECRET: ci-only-teamflow-jwt-secret-not-for-production');
+    expect(workflowRaw).toContain('postman collection run docs/TeamFlow.postman_collection.json');
+    expect(workflowRaw).not.toContain('postman login');
+    expect(workflowRaw).not.toContain('secrets.');
     expect(workflowRaw).not.toMatch(JWT_PATTERN);
   });
 });
