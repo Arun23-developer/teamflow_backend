@@ -1,14 +1,2 @@
 name: New Environment
-values:
-  - key: MONGODB_USERNAME
-    value: ''
-  - key: MONGODB_PASSWORD
-    value: ''
-  - key: MONGO_URI
-    value: ''
-  - key: MONGO_URI_TEST
-    value: ''
-  - key: PORT
-    value: ''
-  - key: JWT_SECRET
-    value: ''
+values: []
