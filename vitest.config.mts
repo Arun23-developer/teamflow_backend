@@ -5,6 +5,7 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts'],
     exclude: ['dist/**', 'node_modules/**'],
+    fileParallelism: false,
     testTimeout: 90000,
     hookTimeout: 90000,
   },

@@ -62,16 +62,13 @@ This resets and populates **5 users**, **2 projects with distinct memberships**,
 
 ## Running the Full Test Suite (Backend + Frontend)
 
-From the workspace root (`TeamFlow/`):
+From the workspace root (`TeamFlow/`), run both suites in one command:
 
-- **Bash / zsh / PowerShell 7+:**
-  ```bash
-  npm --prefix teamflow_backend test && npm --prefix teamflow test
-  ```
-- **Windows PowerShell 5.1:**
-  ```powershell
-  npm --prefix teamflow_backend test; if ($?) { npm --prefix teamflow test }
-  ```
+```bash
+npm test
+```
+
+*(Executes `npm --prefix teamflow_backend test` followed by `npm --prefix teamflow test` across Bash, zsh, PowerShell 5.1, and PowerShell 7+.)*
 
 ## CI / Postman Automation
 

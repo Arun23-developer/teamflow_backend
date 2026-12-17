@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { app } from '../src/app';
@@ -59,6 +59,10 @@ beforeEach(async () => {
   ]);
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 afterAll(async () => {
   await mongoose.disconnect();
 });
@@ -78,8 +82,19 @@ describe('TeamFlow Integration Tests', () => {
   it('1. Authenticates user and rejects requests after logout', async () => {
     const { agent } = await registerUser('Alice', 'alice@test.com');
 
+    const loginRes = await request(app).post('/api/auth/login').send({
+      email: 'alice@test.com',
+      password: 'Password123!',
+    });
+    expect(loginRes.status).toBe(200);
+    const bearerToken = loginRes.body.token as string;
+    expect(bearerToken).toBeTruthy();
+
     const meBefore = await agent.get('/api/auth/me');
     expect(meBefore.status).toBe(200);
+    expect(
+      (await request(app).get('/api/auth/me').set('Authorization', `Bearer ${bearerToken}`)).status
+    ).toBe(200);
 
     // Save raw cookie to test replay after logout
     const rawCookie = meBefore.request.cookies;
@@ -89,10 +104,17 @@ describe('TeamFlow Integration Tests', () => {
     const meAfter = await agent.get('/api/auth/me');
     expect(meAfter.status).toBe(401);
 
-    // Replay old cookie explicitly
+    // Replay old cookie and old Bearer token explicitly
     expect(rawCookie).toBeTruthy();
-    const replay = await request(app).get('/api/auth/me').set('Cookie', rawCookie);
-    expect(replay.status).toBe(401);
+    const replayCookie = await request(app).get('/api/auth/me').set('Cookie', rawCookie);
+    expect(replayCookie.status).toBe(401);
+    expect(replayCookie.body.error.code).toBe('SESSION_REVOKED');
+
+    const replayBearer = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${bearerToken}`);
+    expect(replayBearer.status).toBe(401);
+    expect(replayBearer.body.error.code).toBe('SESSION_REVOKED');
   });
 
   it('2. Prevents access to another team project data', async () => {
@@ -103,18 +125,32 @@ describe('TeamFlow Integration Tests', () => {
       .post('/api/projects')
       .send({ name: 'Secret Project', description: 'Private' });
     expect(projRes.status).toBe(201);
-    const projectId = projRes.body.project._id;
+    const projectId = projRes.body.project._id as string;
 
-    const getProj = await outsider.agent.get(`/api/projects/${projectId}`);
-    expect(getProj.status).toBe(403);
+    const taskRes = await alice.agent
+      .post(`/api/projects/${projectId}/tasks`)
+      .send({ title: 'Private Task' });
+    expect(taskRes.status).toBe(201);
+    const taskId = taskRes.body.task._id as string;
 
-    const getTasks = await outsider.agent.get(`/api/projects/${projectId}/tasks`);
-    expect(getTasks.status).toBe(403);
+    expect((await outsider.agent.get(`/api/projects/${projectId}`)).status).toBe(403);
+    expect((await outsider.agent.get(`/api/projects/${projectId}/members`)).status).toBe(403);
+    expect((await outsider.agent.get(`/api/projects/${projectId}/tasks`)).status).toBe(403);
+    expect(
+      (await outsider.agent.post(`/api/projects/${projectId}/tasks`).send({ title: 'Intrude' })).status
+    ).toBe(403);
+    expect((await outsider.agent.get(`/api/projects/${projectId}/dashboard`)).status).toBe(403);
+    expect((await outsider.agent.get(`/api/projects/${projectId}/activity`)).status).toBe(403);
+    expect((await outsider.agent.get(`/api/tasks/${taskId}/comments`)).status).toBe(403);
+    expect(
+      (await outsider.agent.post(`/api/tasks/${taskId}/comments`).send({ body: 'Intrude' })).status
+    ).toBe(403);
   });
 
   it('3. Enforces owner vs member permission differences', async () => {
     const owner = await registerUser('Owner', 'owner@test.com');
     const member = await registerUser('Member', 'member@test.com');
+    await registerUser('Other User', 'other@test.com');
 
     const projRes = await owner.agent.post('/api/projects').send({ name: 'RBAC Project' });
     const projectId = projRes.body.project._id;
@@ -129,17 +165,33 @@ describe('TeamFlow Integration Tests', () => {
       .send({ title: 'Owner Task', status: 'Backlog', priority: 'High' });
     const ownerTask = ownerTaskRes.body.task;
 
-    // Member CANNOT edit owner's task title
+    // Member CANNOT edit owner's task title, delete owner's task, assign tasks, or manage members
     const editTitleRes = await member.agent
       .patch(`/api/projects/${projectId}/tasks/${ownerTask._id}`)
       .send({ version: ownerTask.version, title: 'Hacked Title' });
     expect(editTitleRes.status).toBe(403);
 
-    // Member CANNOT assign tasks
+    const deleteOwnerTask = await member.agent.delete(
+      `/api/projects/${projectId}/tasks/${ownerTask._id}`
+    );
+    expect(deleteOwnerTask.status).toBe(403);
+
     const assignRes = await member.agent
       .patch(`/api/projects/${projectId}/tasks/${ownerTask._id}`)
       .send({ version: ownerTask.version, assigneeId: member.user.id });
     expect(assignRes.status).toBe(403);
+
+    expect(
+      (
+        await member.agent
+          .post(`/api/projects/${projectId}/members`)
+          .send({ email: 'other@test.com' })
+      ).status
+    ).toBe(403);
+
+    expect(
+      (await member.agent.delete(`/api/projects/${projectId}/members/${owner.user.id}`)).status
+    ).toBe(403);
 
     // Member CAN change status of any task
     const statusRes = await member.agent
@@ -147,6 +199,30 @@ describe('TeamFlow Integration Tests', () => {
       .send({ version: ownerTask.version, status: 'In Progress' });
     expect(statusRes.status).toBe(200);
     expect(statusRes.body.task.status).toBe('In Progress');
+
+    // Member CAN create, edit, and delete their own task; owner CAN reassign member's task
+    const memberTaskRes = await member.agent
+      .post(`/api/projects/${projectId}/tasks`)
+      .send({ title: 'Member Task', status: 'Backlog', priority: 'Low' });
+    expect(memberTaskRes.status).toBe(201);
+    const memberTaskId = memberTaskRes.body.task._id as string;
+
+    const memberEditOwn = await member.agent
+      .patch(`/api/projects/${projectId}/tasks/${memberTaskId}`)
+      .send({ version: 0, title: 'Member Task Updated', priority: 'Medium' });
+    expect(memberEditOwn.status).toBe(200);
+    expect(memberEditOwn.body.task.title).toBe('Member Task Updated');
+
+    const ownerAssignMemberTask = await owner.agent
+      .patch(`/api/projects/${projectId}/tasks/${memberTaskId}`)
+      .send({ version: 1, assigneeId: member.user.id });
+    expect(ownerAssignMemberTask.status).toBe(200);
+    expect(ownerAssignMemberTask.body.task.assigneeId._id).toBe(member.user.id);
+
+    const memberDeleteOwn = await member.agent.delete(
+      `/api/projects/${projectId}/tasks/${memberTaskId}`
+    );
+    expect(memberDeleteOwn.status).toBe(200);
   });
 
   it('4. Enforces task validation and assignment restrictions', async () => {
@@ -162,7 +238,22 @@ describe('TeamFlow Integration Tests', () => {
       .send({ title: 'Bad Task', status: 'InvalidStatus' });
     expect(badStatus.status).toBe(400);
 
-    // Title > 150 chars
+    // Invalid priority
+    const badPriority = await owner.agent
+      .post(`/api/projects/${projectId}/tasks`)
+      .send({ title: 'Bad Priority', priority: 'Urgent' });
+    expect(badPriority.status).toBe(400);
+
+    // Invalid calendar date
+    const badDate = await owner.agent
+      .post(`/api/projects/${projectId}/tasks`)
+      .send({ title: 'Bad Date', dueDate: '2026-02-31' });
+    expect(badDate.status).toBe(400);
+
+    // Blank / >150-char title
+    expect(
+      (await owner.agent.post(`/api/projects/${projectId}/tasks`).send({ title: '   ' })).status
+    ).toBe(400);
     const longTitle = await owner.agent
       .post(`/api/projects/${projectId}/tasks`)
       .send({ title: 'a'.repeat(151) });
@@ -177,8 +268,13 @@ describe('TeamFlow Integration Tests', () => {
 
   it('5. Supports combined search, filters, sorting, and pagination', async () => {
     const owner = await registerUser('Owner', 'owner@test.com');
+    const member = await registerUser('Member', 'member@test.com');
     const projRes = await owner.agent.post('/api/projects').send({ name: 'Query Project' });
     const projectId = projRes.body.project._id;
+
+    await owner.agent
+      .post(`/api/projects/${projectId}/members`)
+      .send({ email: 'member@test.com' });
 
     const pastDate = new Date(Date.now() - 86400000).toISOString();
     await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
@@ -189,24 +285,63 @@ describe('TeamFlow Integration Tests', () => {
       assigneeId: owner.user.id,
     });
     await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Fix Token Expiry',
+      status: 'To Do',
+      priority: 'High',
+      dueDate: pastDate,
+      assigneeId: owner.user.id,
+    });
+    await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Fix Rate Limit',
+      status: 'To Do',
+      priority: 'Medium',
+      dueDate: pastDate,
+      assigneeId: owner.user.id,
+    });
+    await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
+      title: 'Fix Member Only Bug',
+      status: 'To Do',
+      priority: 'Critical',
+      dueDate: pastDate,
+      assigneeId: member.user.id,
+    });
+    await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
       title: 'Fix UI Bug',
       status: 'Done',
       priority: 'Low',
       dueDate: pastDate,
+      assigneeId: owner.user.id,
     });
     await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
       title: 'Write Docs',
       status: 'To Do',
       priority: 'Medium',
+      assigneeId: owner.user.id,
     });
 
-    const queryRes = await owner.agent.get(
-      `/api/projects/${projectId}/tasks?search=Fix&status=To%20Do&overdue=true&sortBy=priority&sortOrder=desc&page=1&limit=5`
-    );
-    expect(queryRes.status).toBe(200);
-    expect(queryRes.body.tasks).toHaveLength(1);
-    expect(queryRes.body.tasks[0].title).toBe('Fix Auth Bug');
-    expect(queryRes.body.pagination.total).toBe(1);
+    const baseQuery = `search=Fix&status=To%20Do&priority=Critical,High,Medium&assignee=${owner.user.id}&overdue=true&sortBy=priority&sortOrder=desc&limit=2`;
+    const page1 = await owner.agent.get(`/api/projects/${projectId}/tasks?${baseQuery}&page=1`);
+    expect(page1.status).toBe(200);
+    expect(page1.body.tasks.map((t: { title: string }) => t.title)).toEqual([
+      'Fix Auth Bug',
+      'Fix Token Expiry',
+    ]);
+    expect(page1.body.pagination).toEqual({
+      total: 3,
+      page: 1,
+      limit: 2,
+      totalPages: 2,
+    });
+
+    const page2 = await owner.agent.get(`/api/projects/${projectId}/tasks?${baseQuery}&page=2`);
+    expect(page2.status).toBe(200);
+    expect(page2.body.tasks.map((t: { title: string }) => t.title)).toEqual(['Fix Rate Limit']);
+    expect(page2.body.pagination).toEqual({
+      total: 3,
+      page: 2,
+      limit: 2,
+      totalPages: 2,
+    });
   });
 
   it('6. Detects conflicting updates with 409 Conflict', async () => {
@@ -231,6 +366,15 @@ describe('TeamFlow Integration Tests', () => {
       .patch(`/api/projects/${projectId}/tasks/${task._id}`)
       .send({ version: 0, status: 'Done' });
     expect(stale.status).toBe(409);
+
+    // Latest stored task and activity history were not overwritten by stale update
+    const afterStale = await owner.agent.get(`/api/projects/${projectId}/tasks/${task._id}`);
+    expect(afterStale.status).toBe(200);
+    expect(afterStale.body.task.status).toBe('To Do');
+    expect(afterStale.body.task.version).toBe(1);
+
+    const acts = await owner.agent.get(`/api/projects/${projectId}/activity`);
+    expect(acts.body.activities).toHaveLength(2);
   });
 
   it('7. Keeps task changes and activity history consistent on failure', async () => {
@@ -249,8 +393,19 @@ describe('TeamFlow Integration Tests', () => {
       .send({ version: task.version, status: 'NotARealStatus' });
     expect(badUpdate.status).toBe(400);
 
+    // Mid-transaction failure when writing ActivityLog must roll back the Task mutation
+    vi.spyOn(ActivityLog, 'create').mockRejectedValueOnce(new Error('Simulated DB failure'));
+    const failedTx = await owner.agent
+      .patch(`/api/projects/${projectId}/tasks/${task._id}`)
+      .send({ version: task.version, status: 'Done' });
+    expect(failedTx.status).toBe(500);
+
+    const taskAfterRollback = await owner.agent.get(`/api/projects/${projectId}/tasks/${task._id}`);
+    expect(taskAfterRollback.status).toBe(200);
+    expect(taskAfterRollback.body.task.status).toBe('Backlog');
+    expect(taskAfterRollback.body.task.version).toBe(0);
+
     const activityRes = await owner.agent.get(`/api/projects/${projectId}/activity`);
-    expect(activityRes.status).toBe(200);
     expect(activityRes.body.activities).toHaveLength(1);
     expect(activityRes.body.activities[0].action).toBe('TASK_CREATED');
   });
@@ -265,6 +420,13 @@ describe('TeamFlow Integration Tests', () => {
     await owner.agent
       .post(`/api/projects/${projectId}/members`)
       .send({ email: 'member@test.com' });
+
+    // Owner cannot be removed
+    const removeOwner = await owner.agent.delete(
+      `/api/projects/${projectId}/members/${owner.user.id}`
+    );
+    expect(removeOwner.status).toBe(400);
+    expect(removeOwner.body.error.code).toBe('CANNOT_REMOVE_OWNER');
 
     const taskRes = await owner.agent.post(`/api/projects/${projectId}/tasks`).send({
       title: 'Assigned Task',
