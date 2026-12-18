@@ -1,2 +1,10 @@
 name: New Environment
-values: []
+values:
+  - key: MONGO_URI
+    value: ''
+  - key: MONGO_URI_TEST
+    value: ''
+  - key: PORT
+    value: ''
+  - key: JWT_SECRET
+    value: ''
