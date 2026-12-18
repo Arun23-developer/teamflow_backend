@@ -7,3 +7,7 @@ localResources:
     - ../docs/TeamFlow API
   specs:
     - ../docs/openapi.json
+    - ../postman/specs/Postman Collection/Postman Collection.json
+resourceNameMappings:
+  specs:
+    - ../postman/specs/Postman Collection/Postman Collection.json: Postman Collection

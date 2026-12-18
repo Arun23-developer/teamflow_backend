@@ -1,0 +1,480 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Postman Collection",
+    "version": "1.0.0",
+    "description": "Complete Postman collection for the TeamFlow collaborative project and task management API. Covers Authentication, Projects & RBAC Members, Tasks (search, filters, sorting, pagination, optimistic concurrency), Comments, Activity Logs, Whole-Project Dashboard, and Cleanup/Logout."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000"
+    }
+  ],
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Health Check",
+        "responses": {},
+        "tags": [
+          "System & Docs"
+        ]
+      }
+    },
+    "/api/docs.json": {
+      "get": {
+        "summary": "Get OpenAPI 3.0 Spec JSON",
+        "responses": {},
+        "tags": [
+          "System & Docs"
+        ]
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "summary": "Register Owner User",
+        "responses": {},
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "Login",
+        "responses": {},
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "summary": "Get Current User Profile (/me)",
+        "responses": {},
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/projects": {
+      "post": {
+        "summary": "Create Project",
+        "responses": {},
+        "tags": [
+          "Projects & Members"
+        ]
+      },
+      "get": {
+        "summary": "List My Projects",
+        "responses": {},
+        "tags": [
+          "Projects & Members"
+        ]
+      }
+    },
+    "/api/projects/{projectId}": {
+      "get": {
+        "summary": "Get Project Details",
+        "responses": {},
+        "tags": [
+          "Projects & Members"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ],
+      "patch": {
+        "summary": "Update Project Settings (Owner Only)",
+        "responses": {},
+        "tags": [
+          "Projects & Members"
+        ]
+      },
+      "delete": {
+        "summary": "Delete Project (Owner Only)",
+        "responses": {},
+        "tags": [
+          "Cleanup & Logout"
+        ]
+      }
+    },
+    "/api/projects/{projectId}/members": {
+      "get": {
+        "summary": "List Project Members",
+        "responses": {},
+        "tags": [
+          "Projects & Members"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ],
+      "post": {
+        "summary": "Add Project Member by Email (Owner Only)",
+        "responses": {},
+        "tags": [
+          "Projects & Members"
+        ]
+      }
+    },
+    "/api/projects/{projectId}/tasks": {
+      "post": {
+        "summary": "Create Task",
+        "responses": {},
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ],
+      "get": {
+        "summary": "List Tasks (Search, Filter, Sort, Paginate)",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "API"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "To Do,In Progress"
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "High,Critical"
+          },
+          {
+            "name": "overdue",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "example": false
+          },
+          {
+            "name": "assignee",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "unassigned"
+          },
+          {
+            "name": "sortBy",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "priority"
+          },
+          {
+            "name": "sortOrder",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "desc"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 10
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/projects/{projectId}/tasks/{taskId}": {
+      "get": {
+        "summary": "Get Task by ID",
+        "responses": {},
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        },
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ],
+      "patch": {
+        "summary": "Update Task (Optimistic Concurrency)",
+        "responses": {},
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "delete": {
+        "summary": "Delete Task",
+        "responses": {},
+        "tags": [
+          "Cleanup & Logout"
+        ]
+      }
+    },
+    "/api/tasks/{taskId}/comments": {
+      "post": {
+        "summary": "Add Comment to Task",
+        "responses": {},
+        "tags": [
+          "Comments"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ],
+      "get": {
+        "summary": "List Task Comments",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 50
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Comments"
+        ]
+      }
+    },
+    "/api/projects/{projectId}/activity": {
+      "get": {
+        "summary": "Get Project Activity Log",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "STATUS_CHANGED"
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "example": "{{taskId}}"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 25
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Activity & Dashboard"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ]
+    },
+    "/api/projects/{projectId}/dashboard": {
+      "get": {
+        "summary": "Get Project Dashboard Metrics",
+        "responses": {},
+        "tags": [
+          "Activity & Dashboard"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ]
+    },
+    "/api/tasks/{taskId}/comments/{commentId}": {
+      "delete": {
+        "summary": "Delete Comment (Author or Owner)",
+        "responses": {},
+        "tags": [
+          "Cleanup & Logout"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        },
+        {
+          "name": "commentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ]
+    },
+    "/api/projects/{projectId}/members/{memberId}": {
+      "delete": {
+        "summary": "Remove Project Member (Owner Only)",
+        "responses": {},
+        "tags": [
+          "Cleanup & Logout"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        },
+        {
+          "name": "memberId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": ""
+        }
+      ]
+    },
+    "/api/auth/logout": {
+      "post": {
+        "summary": "Logout (Revoke Session)",
+        "responses": {},
+        "tags": [
+          "Cleanup & Logout"
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ]
+}
